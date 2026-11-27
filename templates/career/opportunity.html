@@ -28,6 +28,66 @@
   </div>
 </div>
 
+{% set tier_style = {'high': 'success', 'high_investigate': 'success', 'review': 'warning', 'low': 'secondary', 'excluded': 'dark'} %}
+{% set tier_label = {'high': 'High priority', 'high_investigate': 'High priority, investigate', 'review': 'Review', 'low': 'Low', 'excluded': 'Excluded'} %}
+<div class="card mb-4">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span>Assessment</span>
+    {% if o.completeness == 'complete' %}
+    <form method="post" action="/career/opportunities/{{ o.pkid }}/assess">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-scale-balanced fa-fw me-1"></i>Assess</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    {% if waiting %}<p class="text-muted small">{{ waiting }}</p>{% endif %}
+    {% if assessment %}
+    {% set a = assessment.output %}
+    {% if not assessment.current %}<p class="small text-warning">Made before your latest profile, policy or posting text changed. Assess again for a current result.</p>{% endif %}
+    <p class="mb-2">
+      <span class="badge bg-{{ tier_style[assessment.priority] }} fs-6">{{ tier_label[assessment.priority] }}</span>
+      <span class="ms-2">Fit <strong>{{ assessment.fit if assessment.fit is not none else '—' }}</strong> &middot; evidence coverage <strong>{{ assessment.coverage }}%</strong></span>
+    </p>
+    <p class="small text-muted">Fit is a heuristic from rated evidence, not a chance of being hired. Coverage is how much of the weighting had evidence to rate.</p>
+    <p>{{ a.summary }}</p>
+    {% if assessment.reasons %}
+    <div class="alert alert-{{ 'dark' if assessment.eligibility == 'explicit_barrier' else 'warning' }} py-2">
+      <strong>{{ 'Ruled out by your policy' if assessment.eligibility == 'explicit_barrier' else 'To check' }}:</strong>
+      <ul class="mb-0">{% for r in assessment.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    <div class="table-responsive">
+      <table class="table table-sm align-middle">
+        <thead><tr><th scope="col">Dimension</th><th scope="col">Match (0–4)</th><th scope="col">Why</th><th scope="col">Evidence</th></tr></thead>
+        <tbody>
+          {% for d in a.dimensions %}
+          <tr>
+            <td>{{ dimension_labels.get(d.dimension, d.dimension) }}</td>
+            <td>{{ d.match if d.match is not none else 'no evidence' }} <span class="text-muted small">({{ d.confidence }})</span></td>
+            <td class="small">{{ d.rationale }}</td>
+            <td class="small">{% for j in d.job_evidence_ids %}<a href="#{{ j }}">{{ j }}</a> {% endfor %}{% for f in d.profile_fact_ids %}<span class="text-muted">{{ f }}</span> {% endfor %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="small"><strong>Scope:</strong> {{ a.scope.relative_level }}. {{ a.scope.relative_level_rationale }}</p>
+    {% if a.job_requirements.mandatory_requirements %}
+    <h3 class="h6">Stated requirements</h3>
+    <ul class="small">{% for m in a.job_requirements.mandatory_requirements %}<li><strong>{{ m.match.replace('_', ' ') }}</strong>: {{ m.requirement }}{% for j in m.job_evidence_ids %} <a href="#{{ j }}">{{ j }}</a>{% endfor %}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if a.differentiators %}<h3 class="h6">Strengths</h3><ul class="small">{% for c in a.differentiators %}<li>{{ c.claim }}</li>{% endfor %}</ul>{% endif %}
+    {% if a.barriers %}<h3 class="h6">Concerns</h3><ul class="small">{% for b in a.barriers %}<li>{{ b.claim }} <span class="text-muted">({{ b.severity }})</span></li>{% endfor %}</ul>{% endif %}
+    {% if a.questions %}<h3 class="h6">Questions to ask</h3><ul class="small">{% for q in a.questions %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
+    {% if a.resume_variant_suggestion %}<p class="small">Suggested résumé: {{ a.resume_variant_suggestion }}</p>{% endif %}
+    <p class="small text-muted mb-0">{{ assessment.model }}, {{ assessment.created_at.strftime('%Y-%m-%d %H:%M') if assessment.created_at else '' }} UTC.</p>
+    {% elif not waiting %}
+    <p class="mb-0 text-muted">Not assessed yet.{% if o.completeness == 'complete' %} Press Assess, once your profile and search policy are approved.{% endif %}</p>
+    {% endif %}
+  </div>
+</div>
+
 {% if detail.possible_duplicates %}
 <div class="alert alert-info">
   <strong>Possibly the same job:</strong> you have

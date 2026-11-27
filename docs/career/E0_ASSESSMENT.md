@@ -80,7 +80,7 @@ passkey login with CSP enforced locally.
 | **E1c** Search policy ✓ (section 12) | `career_policies` + versions. Policy form (regions/tiers, work modes, compensation floor nullable, weights validated to 100, exclusions, degree policy). Approve → version | 1 | FR-02 (policy half); AC-18 (weight validation) |
 | **E1d** Résumé library ✓ (section 13) | `career_resumes`. `encrypt_bytes`. Upload (PDF/DOCX/paste, 5 MB, type sniffing), extract text with truncation flag, approve/default, private download (`attachment`, `no-store`, safe filename) | 1 | FR-03; AC-06, 32 |
 | **E2a** Opportunity import ✓ (section 14) | `career_companies`, `career_opportunities`, `career_opportunity_sources`, `career_job_snapshots`. Manual paste/URL import via `page_fetch` (guarded). Normalization, paragraph evidence IDs, URL canonicalization, identity precedence (a)–(c) with upsert. Incomplete state on fetch failure | 1 | FR-04; AC-08, 09, 10, 13, 21 |
-| **E2b** Qualification | `career_work_items`, `career_assessments`. Output Pydantic schema (strict, `extra='forbid'`), prompt v1 in repo, `responses.parse` behind `CAREER_AI_ENABLED`. Evidence-ID validation, deterministic eligibility, fit/coverage formula, priority tiers. Best-effort immediate run after commit; work item stays pending if it fails. **`career_usage_ledger`, `career_accounts` and the `reserve()` spend gate (section 10)**: no paid call without a ledger row. All tests mock the client | 1 | FR-05; AC-15–20, 38, 39 |
+| **E2b** Qualification ✓ (sections 15–16) | `career_work_items`, `career_assessments`. Output Pydantic schema (strict, `extra='forbid'`), prompt v1 in repo, `responses.parse` behind `CAREER_AI_ENABLED`. Evidence-ID validation, deterministic eligibility, fit/coverage formula, priority tiers. Best-effort immediate run after commit; work item stays pending if it fails. **`career_usage_ledger`, `career_accounts` and the `reserve()` spend gate (section 10)**: no paid call without a ledger row. All tests mock the client | 1 | FR-05; AC-15–20, 38, 39 |
 | **E2c** Profile AI import | Optional structured extraction of a résumé into a draft (facts tagged `imported`) | none | FR-02; AC-05 |
 | **E3a** Review + dashboard | Opportunity list/filters/fragment pagination, detail page with evidence, shortlist/dismiss/reopen with reason, career outbox rows shown on dashboard | 1 (outbox) | FR-06; AC-12, 40 |
 | **E3b** Applications | `career_applications`, `career_events`. Record application (exact résumé version), stage transitions with events, follow-up dates | 1 | FR-07; AC-26, 37 |
@@ -352,3 +352,38 @@ E2b is split into two commits. **E2b-1** (this one):
 **E2b-2** (next): work items, assessments, the prompt v1 file, the qualification run through
 `spend.reserve()` (mocked in tests; `CAREER_AI_ENABLED` stays off), and assessments on the
 opportunity page.
+
+## 16. E2b-2 as built (2026-11-27)
+
+- **Tables** `career_work_items` (`unique(user_id, kind, idempotency_key)`, IDs-only payload,
+  lease token and expiry) and `career_assessments` (`unique(user_id, evaluation_key)`; the model's
+  answer and the eligibility reasons encrypted; deterministic fit, coverage, eligibility and
+  priority in the clear for sorting). Migration `0d6a4d718af2`.
+- **Queueing**: a complete opportunity is queued when an approved profile and policy exist, on
+  import, on added details, or on an explicit **Assess**. The idempotency key is snapshot +
+  profile version + policy version + prompt, schema and formula versions, so the same evaluation is
+  never queued twice; a new profile or policy version queues anew. Assess also re-opens an item
+  that gave up, and makes a waiting one due now.
+- **Running**: claim by conditional `UPDATE` with a 5-minute lease (an expired lease can be
+  retaken); every later write checks the lease token (fencing). The model call is outside any
+  transaction. Refusals by the spend gate put the item back for an hour without counting the
+  attempt. API errors release the reservation and retry with backoff, up to `dead_letter` after 3
+  attempts. Answers that don't parse, or cite evidence they weren't given, are billed (settled)
+  but never stored. Items run as a FastAPI background task after the request that queued them,
+  so the page may say "Waiting" until it's reloaded. The E4 worker CLI will take over scheduling.
+- **The model sees**: job fields (no URL) and paragraphs; profile employment facts (`f-…`) plus
+  context items as citable facts (`c1…`: responsibilities, leadership numbers, education, skills,
+  clearance); the role titles, responsibilities and industry being searched; the approved résumé
+  labels. **It never sees**: compensation, excluded employers, home base, citizenship, contact
+  details, or anything from Notes. Prompt v1 is
+  `functions/career/prompts/qualification_v1.txt`: the spec's prompt plus the input format. Its
+  SHA-256 is stored per assessment.
+- **Request**: Responses API, `store=False`, no tools, strict `json_schema`. The schema sent omits
+  `maxLength` (not every model accepts it in strict mode); the answer is validated against the
+  full schema, limits included. **Not verified against the live API** (AI stays off until the
+  owner sets models and prices).
+- **Page**: priority badge, fit and coverage (with a note that fit isn't a hiring probability),
+  the reasons to check or the policy barrier, the dimension table with evidence links to the
+  cited paragraphs, requirements, strengths, concerns, questions to ask, and a note when the
+  assessment predates the current profile, policy or posting text. The list shows priority and
+  fit.

@@ -11,7 +11,7 @@
   <div class="table-responsive">
     <table class="table table-sm align-middle mb-0">
       <thead>
-        <tr><th scope="col">Role</th><th scope="col">Employer</th><th scope="col">Location</th><th scope="col">Posted</th><th scope="col">First seen (UTC)</th></tr>
+        <tr><th scope="col">Role</th><th scope="col">Employer</th><th scope="col">Priority</th><th scope="col">Fit / coverage</th><th scope="col">Location</th><th scope="col">Posted</th><th scope="col">First seen (UTC)</th></tr>
       </thead>
       <tbody>
         {% for o in opportunities %}
@@ -21,6 +21,9 @@
             {% if o.completeness != 'complete' %}<span class="badge bg-warning text-dark">incomplete</span>{% endif %}
           </td>
           <td>{{ o.company or ('confidential' if o.company_confidential else '—') }}</td>
+          {% set sc = scores.get(o.pkid) %}
+          <td>{{ sc.priority.replace('_', ', ') if sc else '' }}</td>
+          <td>{% if sc %}{{ sc.fit if sc.fit is not none else '—' }} / {{ sc.coverage }}%{% endif %}</td>
           <td>{{ o.location_text or '' }}{% if o.remote_mode != 'unknown' %} ({{ o.remote_mode }}){% endif %}</td>
           <td>{{ o.posted_at.strftime('%Y-%m-%d') if o.posted_at else 'unknown' }}</td>
           <td>{{ o.first_seen_at.strftime('%Y-%m-%d') }}</td>

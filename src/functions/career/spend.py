@@ -141,7 +141,9 @@ def _model_for(operation: Operation) -> str | None:
     return getattr(settings, _MODEL_SETTING[operation])
 
 
-async def reserve(user: ModuleUser, operation: Operation, input_chars: int) -> Reservation:
+async def reserve(
+    user: ModuleUser, operation: Operation, input_chars: int
+) -> Reservation:
     """Raises SpendRefused, or returns a reservation that must be settled or released."""
     if not settings.career_ai_enabled:
         raise SpendRefused(Refusal.AI_DISABLED)
@@ -251,7 +253,9 @@ async def _reserve_once(
         if result.rowcount != 1:
             await session.rollback()
             raise SpendRefused(
-                await _which_cap(session, user.user_id, user_cap, amount, day_start, month_start)
+                await _which_cap(
+                    session, user.user_id, user_cap, amount, day_start, month_start
+                )
             )
         await session.commit()
     return pkid
@@ -275,9 +279,14 @@ async def _spent(session, since: datetime, user_id: str | None = None) -> int:
     return (await session.execute(query)).scalar_one()
 
 
-async def _which_cap(session, user_id, user_cap, amount, day_start, month_start) -> Refusal:
+async def _which_cap(
+    session, user_id, user_cap, amount, day_start, month_start
+) -> Refusal:
     """Only to word the refusal: the insert above already decided."""
-    if user_cap is not None and await _spent(session, month_start, user_id) + amount > user_cap:
+    if (
+        user_cap is not None
+        and await _spent(session, month_start, user_id) + amount > user_cap
+    ):
         return Refusal.USER_BUDGET
     if await _spent(session, day_start) + amount > usd_to_micros(
         settings.career_daily_ai_budget_usd
@@ -286,7 +295,9 @@ async def _which_cap(session, user_id, user_cap, amount, day_start, month_start)
     return Refusal.SITE_MONTHLY_BUDGET
 
 
-async def settle(reservation: Reservation, input_tokens: int, output_tokens: int) -> int:
+async def settle(
+    reservation: Reservation, input_tokens: int, output_tokens: int
+) -> int:
     """Records what the call actually used. Returns its cost in micro-dollars."""
     actual = cost_micros(reservation.price, input_tokens, output_tokens)
     async with async_db.get_db_session() as session:

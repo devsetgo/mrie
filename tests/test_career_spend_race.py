@@ -78,7 +78,10 @@ def test_processes_racing_never_exceed_the_cap(tmp_path):
     workers = [
         subprocess.Popen(
             [sys.executable, str(script), user_id],
-            cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )  # fmt: skip
         for _ in range(4)
     ]
@@ -92,4 +95,3 @@ def test_processes_racing_never_exceed_the_cap(tmp_path):
         ).fetchone()
     # 20 attempts at once, room for exactly 4.
     assert reserved == 4
-

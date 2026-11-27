@@ -153,6 +153,28 @@ class VersionedStore(Generic[Doc]):
             active_hash=latest.content_hash if latest else None,
         )
 
+    async def active_version(self, user_id: str) -> tuple[str, Doc] | None:
+        """(version row pkid, document) of the approved version in use, if any."""
+        async with async_db.get_db_session() as session:
+            latest = await self._latest_version(session, user_id)
+        if latest is None:
+            return None
+        return latest.pkid, self.load(decrypt_text(getattr(latest, self.json_column)))
+
+    async def version_by_id(self, user_id: str, pkid: str) -> Doc | None:
+        """A specific approved version (an assessment's input), this user's only."""
+        table = self.version_table
+        async with async_db.get_db_session() as session:
+            result = await session.execute(
+                Select(table).where(table.user_id == user_id, table.pkid == pkid)
+            )
+            row = result.scalar_one_or_none()
+        return (
+            None
+            if row is None
+            else self.load(decrypt_text(getattr(row, self.json_column)))
+        )
+
     async def list_versions(self, user_id: str) -> list[VersionSummary]:
         """Version metadata only; nothing is decrypted."""
         table = self.version_table

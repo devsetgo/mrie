@@ -685,3 +685,80 @@ class CareerUsageLedger(schema_base, async_db.Base):
     error_code = Column(String(50), nullable=True)
     reserved_at = Column(DateTime, nullable=False, index=True)
     settled_at = Column(DateTime, nullable=True)
+
+
+class CareerWorkItems(schema_base, async_db.Base):
+    """
+    Queued work (spec 12.2): today only "qualify" an opportunity. A worker
+    claims an item with a conditional UPDATE that sets a lease, so two
+    workers can never run the same item; an expired lease can be reclaimed.
+    idempotency_key makes re-queuing the same evaluation a no-op.
+    """
+
+    __tablename__ = "career_work_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "kind", "idempotency_key", name="uq_career_work_item"
+        ),
+        {"comment": "Career background work queue"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    kind = Column(String(30), nullable=False)
+    idempotency_key = Column(String(64), nullable=False)
+    # IDs only, never profile or job text (spec 6.2).
+    payload_json = Column(JSON, nullable=False)
+    # pending -> leased -> completed | retry_wait -> ... | dead_letter
+    state = Column(String(20), nullable=False, default="pending", index=True)
+    available_at = Column(DateTime, nullable=False, index=True)
+    attempt_count = Column(Integer, nullable=False, default=0)
+    lease_token = Column(String(36), nullable=True)
+    lease_expires_at = Column(DateTime, nullable=True)
+    last_error_code = Column(String(50), nullable=True)
+
+
+class CareerAssessments(schema_base, async_db.Base):
+    """
+    One model evaluation of one job snapshot against exact profile and
+    policy versions. Never updated: a new profile, policy, prompt or model
+    is a new assessment (evaluation_key). The model's answer is encrypted;
+    the deterministic scores beside it are what lists sort by.
+    """
+
+    __tablename__ = "career_assessments"
+    __table_args__ = (
+        UniqueConstraint("user_id", "evaluation_key", name="uq_career_assessment"),
+        {"comment": "Career job qualification results"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    opportunity_id = Column(
+        String, ForeignKey("career_opportunities.pkid"), nullable=False, index=True
+    )
+    snapshot_id = Column(
+        String, ForeignKey("career_job_snapshots.pkid"), nullable=False
+    )
+    profile_version_id = Column(
+        String, ForeignKey("career_profile_versions.pkid"), nullable=False
+    )
+    policy_version_id = Column(
+        String, ForeignKey("career_policy_versions.pkid"), nullable=False
+    )
+    evaluation_key = Column(String(64), nullable=False)
+    provider = Column(String(30), nullable=False)
+    model = Column(String(100), nullable=False)
+    prompt_version = Column(String(20), nullable=False)
+    prompt_hash = Column(String(64), nullable=False)
+    output_schema_version = Column(String(20), nullable=False)
+    formula_version = Column(String(20), nullable=False)
+    encrypted_result = Column(LargeBinary, nullable=False)
+    # Deterministic, from scoring.py; reasons encrypted (they echo the policy).
+    candidate_fit = Column(Integer, nullable=True)
+    fit_coverage = Column(Integer, nullable=False)
+    eligibility = Column(String(20), nullable=False)
+    encrypted_eligibility_reasons = Column(LargeBinary, nullable=False)
+    priority = Column(String(20), nullable=False, index=True)
+    input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    cost_micros = Column(Integer, nullable=True)
+    key_version = Column(Integer, nullable=False, default=1)

@@ -152,7 +152,9 @@ def eligibility(
             review.append(f"Requirement possibly not met: {item.requirement[:120]}")
 
     if barriers:
-        return EligibilityResult("explicit_barrier", tuple(barriers + review), deprioritized)
+        return EligibilityResult(
+            "explicit_barrier", tuple(barriers + review), deprioritized
+        )
     if review:
         return EligibilityResult("needs_review", tuple(review), deprioritized)
     return EligibilityResult("eligible", (), deprioritized)
@@ -186,7 +188,11 @@ def priority(
     if strong and description_adequate and not description_truncated:
         if result.deprioritized:
             return "review"
-        if result.status == "needs_review" or output.questions or output.confidence == "low":
+        if (
+            result.status == "needs_review"
+            or output.questions
+            or output.confidence == "low"
+        ):
             return "high_investigate"
         return "high"
     if score.fit is None or score.coverage < t.high_min_coverage:

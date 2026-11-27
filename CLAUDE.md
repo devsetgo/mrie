@@ -184,6 +184,9 @@ kind.
   `CAREER_*_MODEL` setting (Notes keeps `OPENAI_MODEL`), and a model without
   a `CAREER_MODEL_PRICES` entry is refused. Fit, eligibility and priority are
   deterministic (`functions/career/scoring.py`); the model only rates evidence.
+  Qualification runs through the work queue (`functions/career/work_queue.py`:
+  lease-claimed items, fenced writes, retries); the prompt is versioned in
+  `functions/career/prompts/` and its hash is stored with each assessment.
 
 All of `notes.py`/`web_links.py`/the write endpoints in `about.py` require
 `Depends(check_login)`
@@ -198,7 +201,7 @@ agnostic to how the session was populated.
   `CareerProfileVersions`, `CareerPolicies`, `CareerPolicyVersions`,
   `CareerResumes`, `CareerCompanies`, `CareerOpportunities`,
   `CareerOpportunitySources`, `CareerJobSnapshots`, `CareerAccounts`,
-  `CareerUsageLedger`). Notes'
+  `CareerUsageLedger`, `CareerWorkItems`, `CareerAssessments`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`

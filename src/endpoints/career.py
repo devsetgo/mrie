@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal, Self
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from loguru import logger
 from pydantic import model_validator
@@ -42,6 +42,7 @@ from ..functions.career import (
     policy_forms,
     profile_forms,
     resume_service,
+    work_queue,
 )
 from ..functions.career.forms import form_options
 from ..functions.career.job_text import (
@@ -51,7 +52,11 @@ from ..functions.career.job_text import (
 )
 from ..functions.career.job_urls import MAX_URL_CHARS, canonical_url
 from ..functions.career.opportunity_import import prepare_import
-from ..functions.career.policy_domain import policy_from_form, policy_to_form
+from ..functions.career.policy_domain import (
+    FIT_DIMENSIONS,
+    policy_from_form,
+    policy_to_form,
+)
 from ..functions.career.policy_import import import_policy
 from ..functions.career.policy_service import policy_store
 from ..functions.career.profile_domain import (
@@ -71,6 +76,7 @@ from ..functions.career.resume_files import (
 )
 from ..functions.career.resume_service import ResumeAction
 from ..functions.career.seed_import import MAX_IMPORT_CHARS, SeedImportError
+from ..functions.career.spend import REFUSAL_MESSAGES, Refusal
 from ..functions.career.versioned_store import DocumentState, VersionedStore
 from ..functions.csrf import issue_csrf_token, require_csrf
 from ..functions.module_access import ModuleUser, require_module
@@ -589,6 +595,10 @@ async def resume_action(
 OPPORTUNITIES_URL = "/career/opportunities"
 OPPORTUNITY_MESSAGES = {
     "added": ("success", "Saved."),
+    **{
+        f"q_{result.value}": ("info", text)
+        for result, text in work_queue.QUEUE_MESSAGES.items()
+    },
     "existing": (
         "info",
         "You already had this posting. It's been updated, not duplicated.",
@@ -693,6 +703,7 @@ async def opportunities_list(
         request,
         "opportunities.html",
         opportunities=await opportunity_service.list_opportunities(career_user.user_id),
+        scores=await work_queue.latest_scores(career_user.user_id),
     )
 
 
@@ -715,7 +726,9 @@ async def opportunity_new(
     dependencies=[Depends(require_csrf)],
 )
 async def opportunity_create(
-    request: Request, career_user: ModuleUser = Depends(require_career)
+    request: Request,
+    background: BackgroundTasks,
+    career_user: ModuleUser = Depends(require_career),
 ):
     options = form_options(request, NEW_OPPORTUNITY_URL)
     result = OpportunityImportForm.validate(await request.form(), **options)
@@ -725,6 +738,7 @@ async def opportunity_create(
     # The page fetch happens here, before any database transaction.
     item = await prepare_import(result.data)
     outcome = await opportunity_service.import_opportunity(career_user.user_id, item)
+    await _queue_assessment(career_user, outcome.opportunity_id, background)
     msg = "added" if outcome.created else "existing"
     return _see_other(f"{OPPORTUNITIES_URL}/{outcome.opportunity_id}?msg={msg}")
 
@@ -755,6 +769,14 @@ async def opportunity_detail(
         detail=detail,
         describe_html=describe_html,
         message=OPPORTUNITY_MESSAGES.get(msg or ""),
+        assessment=await work_queue.latest_assessment(
+            career_user.user_id, opportunity_id
+        ),
+        waiting=_waiting_reason(
+            await work_queue.queue_status(career_user.user_id, opportunity_id)
+        ),
+        csrf_token=issue_csrf_token(request),
+        dimension_labels={k: v[0] for k, v in FIT_DIMENSIONS.items()},
     )
 
 
@@ -766,6 +788,7 @@ async def opportunity_detail(
 async def opportunity_add_description(
     request: Request,
     opportunity_id: str,
+    background: BackgroundTasks,
     career_user: ModuleUser = Depends(require_career),
 ):
     detail = await opportunity_service.get_opportunity(
@@ -784,6 +807,9 @@ async def opportunity_add_description(
             detail=detail,
             describe_html=await result.render_with_errors_async(),
             message=None,
+            assessment=None,
+            waiting=None,
+            csrf_token=issue_csrf_token(request),
         )
     data = result.data
     text = (data.get("description") or "").strip()
@@ -795,4 +821,56 @@ async def opportunity_add_description(
         company=(data.get("company") or "").strip() or None,
         company_confidential=bool(data.get("company_confidential")),
     )
+    await _queue_assessment(career_user, opportunity_id, background)
     return _see_other(f"{OPPORTUNITIES_URL}/{opportunity_id}?msg=described")
+
+
+async def _queue_assessment(
+    career_user: ModuleUser,
+    opportunity_id: str,
+    background: BackgroundTasks,
+    *,
+    retry_failed: bool = False,
+) -> work_queue.QueueResult:
+    """
+    Queues the assessment if the opportunity is ready, and runs due items
+    after the response is sent. Nothing is called while AI is off: the item
+    waits, and the page says why.
+    """
+    result, _ = await work_queue.enqueue_qualification(
+        career_user.user_id, opportunity_id, retry_failed=retry_failed
+    )
+    if result in (work_queue.QueueResult.QUEUED, work_queue.QueueResult.ALREADY_QUEUED):
+        background.add_task(work_queue.run_due_items, career_user)
+    return result
+
+
+@router.post(
+    "/opportunities/{opportunity_id}/assess", dependencies=[Depends(require_csrf)]
+)
+async def opportunity_assess(
+    opportunity_id: str,
+    background: BackgroundTasks,
+    career_user: ModuleUser = Depends(require_career),
+):
+    result = await _queue_assessment(
+        career_user, opportunity_id, background, retry_failed=True
+    )
+    if result is work_queue.QueueResult.NOT_FOUND:
+        raise HTTPException(status_code=404)
+    return _see_other(f"{OPPORTUNITIES_URL}/{opportunity_id}?msg=q_{result.value}")
+
+
+def _waiting_reason(status) -> str | None:
+    """Why a queued assessment hasn't happened yet, in plain words."""
+    if status is None or status.state == "completed":
+        return None
+    if status.state == "dead_letter":
+        return "The assessment failed after several tries. Try again with Assess."
+    try:
+        return REFUSAL_MESSAGES[Refusal(status.last_error_code)]
+    except ValueError:
+        pass
+    if status.state == "retry_wait":
+        return "The last attempt failed; it will be retried."
+    return "Waiting to be assessed."
