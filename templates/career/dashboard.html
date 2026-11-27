@@ -32,10 +32,15 @@
 </div>
 <div class="card">
   <div class="card-body">
-    <p class="card-text">
-      Your opportunities will appear here.
-      Only you can see them.
-    </p>
+    <h2 class="h5 card-title">Opportunities</h2>
+    {% if opportunities %}
+    <ul class="mb-2">
+      {% for o in opportunities %}<li><a href="/career/opportunities/{{ o.pkid }}">{{ o.title }}</a>{% if o.company %}, {{ o.company }}{% endif %}</li>{% endfor %}
+    </ul>
+    {% else %}
+    <p class="card-text">No postings yet. Only you can see what you add.</p>
+    {% endif %}
+    <a class="btn btn-primary btn-sm" href="/career/opportunities/new">Add a posting</a>
     <ul class="list-unstyled small text-muted mb-0">
       <li><i class="fa-solid fa-robot fa-fw me-1"></i>AI analysis: {{ 'on' if ai_enabled else 'off' }}</li>
       <li><i class="fa-solid fa-magnifying-glass fa-fw me-1"></i>Scheduled search: {{ 'on' if search_enabled else 'off' }}</li>

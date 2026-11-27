@@ -1,0 +1,74 @@
+{% extends "base_app.html" %}
+{% set o = detail.row %}
+{% block page_title %}{{ o.title }}{% endblock %}
+{% block page_head_title %}{{ o.title }}{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/opportunities">Opportunities</a> / {{ o.title }}{% endblock %}
+{% block body %}
+{% if message %}
+<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>
+{% endif %}
+{% if o.completeness != 'complete' %}
+<div class="alert alert-warning">
+  <strong>Incomplete.</strong> {{ o.incomplete_reason or 'Missing details.' }}
+  It won't be assessed until it's complete.
+</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-body">
+    <dl class="row mb-0">
+      <dt class="col-sm-3">Employer</dt><dd class="col-sm-9">{{ o.company or ('Hidden by the listing' if o.company_confidential else 'Unknown') }}</dd>
+      <dt class="col-sm-3">Location</dt><dd class="col-sm-9">{{ o.location_text or 'Unknown' }} &middot; work mode: {{ o.remote_mode }}</dd>
+      {% if o.requisition_id %}<dt class="col-sm-3">Requisition</dt><dd class="col-sm-9">{{ o.requisition_id }}</dd>{% endif %}
+      <dt class="col-sm-3">Posted</dt>
+      <dd class="col-sm-9">{% if o.posted_at %}{{ o.posted_at.strftime('%Y-%m-%d') }} <span class="text-muted">(from {{ 'the posting' if o.posted_date_source == 'posting' else 'you' }})</span>{% else %}Unknown{% endif %}</dd>
+      <dt class="col-sm-3">First seen (UTC)</dt><dd class="col-sm-9">{{ o.first_seen_at.strftime('%Y-%m-%d %H:%M') }}</dd>
+      {% if o.canonical_url %}<dt class="col-sm-3">Posting</dt><dd class="col-sm-9 text-break"><a href="{{ o.canonical_url | safe_href }}" rel="noopener noreferrer nofollow" target="_blank">{{ o.canonical_url }}</a></dd>{% endif %}
+    </dl>
+  </div>
+</div>
+
+{% if detail.possible_duplicates %}
+<div class="alert alert-info">
+  <strong>Possibly the same job:</strong> you have
+  {% for d in detail.possible_duplicates %}<a href="/career/opportunities/{{ d.pkid }}">another “{{ d.title }}”</a>{{ ', ' if not loop.last }}{% endfor %}
+  at this employer. They're kept separate: employers often post the same title for different roles or places.
+</div>
+{% endif %}
+
+{% if describe_html %}
+<div class="card mb-4">
+  <div class="card-header">Add the missing details</div>
+  {# Library output: it escapes every value it renders. #}
+  <div class="card-body">{{ describe_html | safe }}</div>
+</div>
+{% endif %}
+
+{% if detail.paragraphs %}
+<div class="card mb-4">
+  <div class="card-header">
+    Description{% if detail.snapshot_captured_at %} <span class="text-muted small">captured {{ detail.snapshot_captured_at.strftime('%Y-%m-%d %H:%M') }} UTC</span>{% endif %}
+  </div>
+  <div class="card-body">
+    {% if detail.snapshot_truncated %}<p class="small text-warning">Very long posting: only the first part was kept.</p>{% endif %}
+    {# Plain text only; external HTML is never rendered. The ids are what assessments cite. #}
+    {% for p in detail.paragraphs %}
+    <p id="{{ p.id }}"><span class="badge bg-light text-muted me-2">{{ p.id }}</span>{{ p.text }}</p>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header">Found through</div>
+  <ul class="list-group list-group-flush">
+    {% for s in detail.sources %}
+    <li class="list-group-item small">
+      {{ s.source_label }} &middot; {{ 'pasted' if s.source_type == 'manual_paste' else 'by URL' }}
+      {% if s.fetch_status == 'failed' %}<span class="text-warning">(page couldn't be read)</span>{% endif %}
+      &middot; first {{ s.discovered_at.strftime('%Y-%m-%d') }}, last {{ s.last_seen_at.strftime('%Y-%m-%d') }}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endblock %}

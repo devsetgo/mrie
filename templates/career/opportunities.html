@@ -1,0 +1,36 @@
+{% extends "base_app.html" %}
+{% block page_title %}Opportunities{% endblock %}
+{% block page_head_title %}Opportunities{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / Opportunities{% endblock %}
+{% block body %}
+<div class="d-flex mb-3">
+  <a class="btn btn-primary" href="/career/opportunities/new"><i class="fa-solid fa-plus fa-fw me-1"></i>Add a posting</a>
+</div>
+<div class="card">
+  {% if opportunities %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr><th scope="col">Role</th><th scope="col">Employer</th><th scope="col">Location</th><th scope="col">Posted</th><th scope="col">First seen (UTC)</th></tr>
+      </thead>
+      <tbody>
+        {% for o in opportunities %}
+        <tr>
+          <td>
+            <a href="/career/opportunities/{{ o.pkid }}">{{ o.title }}</a>
+            {% if o.completeness != 'complete' %}<span class="badge bg-warning text-dark">incomplete</span>{% endif %}
+          </td>
+          <td>{{ o.company or ('confidential' if o.company_confidential else '—') }}</td>
+          <td>{{ o.location_text or '' }}{% if o.remote_mode != 'unknown' %} ({{ o.remote_mode }}){% endif %}</td>
+          <td>{{ o.posted_at.strftime('%Y-%m-%d') if o.posted_at else 'unknown' }}</td>
+          <td>{{ o.first_seen_at.strftime('%Y-%m-%d') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body"><p class="mb-0">No postings yet. Add one by URL or by pasting its description.</p></div>
+  {% endif %}
+</div>
+{% endblock %}

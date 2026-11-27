@@ -79,7 +79,7 @@ passkey login with CSP enforced locally.
 | **E1b** Profile ✓ (section 11) | `career_profiles` + `career_profile_versions`. Profile `FormModel` (employment → repeating facts, education, leadership/finance nullable, work authorization statement). Draft saved encrypted server-side (`save_steps` wizard). Approve → immutable version with content hash. Paste-text import into a draft (no AI yet) | 1 | FR-02; AC-05 (manual part), 07, 32 |
 | **E1c** Search policy ✓ (section 12) | `career_policies` + versions. Policy form (regions/tiers, work modes, compensation floor nullable, weights validated to 100, exclusions, degree policy). Approve → version | 1 | FR-02 (policy half); AC-18 (weight validation) |
 | **E1d** Résumé library ✓ (section 13) | `career_resumes`. `encrypt_bytes`. Upload (PDF/DOCX/paste, 5 MB, type sniffing), extract text with truncation flag, approve/default, private download (`attachment`, `no-store`, safe filename) | 1 | FR-03; AC-06, 32 |
-| **E2a** Opportunity import | `career_companies`, `career_opportunities`, `career_opportunity_sources`, `career_job_snapshots`. Manual paste/URL import via `page_fetch` (guarded). Normalization, paragraph evidence IDs, URL canonicalization, identity precedence (a)–(c) with upsert. Incomplete state on fetch failure | 1 | FR-04; AC-08, 09, 10, 13, 21 |
+| **E2a** Opportunity import ✓ (section 14) | `career_companies`, `career_opportunities`, `career_opportunity_sources`, `career_job_snapshots`. Manual paste/URL import via `page_fetch` (guarded). Normalization, paragraph evidence IDs, URL canonicalization, identity precedence (a)–(c) with upsert. Incomplete state on fetch failure | 1 | FR-04; AC-08, 09, 10, 13, 21 |
 | **E2b** Qualification | `career_work_items`, `career_assessments`. Output Pydantic schema (strict, `extra='forbid'`), prompt v1 in repo, `responses.parse` behind `CAREER_AI_ENABLED`. Evidence-ID validation, deterministic eligibility, fit/coverage formula, priority tiers. Best-effort immediate run after commit; work item stays pending if it fails. **`career_usage_ledger`, `career_accounts` and the `reserve()` spend gate (section 10)**: no paid call without a ledger row. All tests mock the client | 1 | FR-05; AC-15–20, 38, 39 |
 | **E2c** Profile AI import | Optional structured extraction of a résumé into a draft (facts tagged `imported`) | none | FR-02; AC-05 |
 | **E3a** Review + dashboard | Opportunity list/filters/fragment pagination, detail page with evidence, shortlist/dismiss/reopen with reason, career outbox rows shown on dashboard | 1 (outbox) | FR-06; AC-12, 40 |
@@ -289,3 +289,31 @@ Invited users are told the admin can see their usage, cost and these counts, and
   downloads as `.txt`.
 - **`encrypt_bytes` / `decrypt_bytes`** sit beside the text functions (D7), with the same key.
   A changed token raises `DecryptionError`.
+
+## 14. E2a as built (2026-11-27)
+
+- **Tables** (all with `user_id`): `career_companies` (`unique(user_id, normalized_name)`),
+  `career_opportunities`, `career_opportunity_sources` (`unique(user_id, identity_key)`) and
+  `career_job_snapshots` (`unique(opportunity_id, content_hash)`). There is no
+  `current_snapshot_id` pointer: the latest `captured_at` is current. Migration `1d3543d79fb7`.
+- **Identity** (spec 9.2), strongest first: `provider:` (Greenhouse, Lever, Ashby, LinkedIn
+  posting IDs, Greenhouse `gh_jid`), `req:` (employer + requisition ID), `url:` (canonical URL),
+  and `paste:` (only an exact repeat of employer, title and text). An import is matched on every key
+  it has, and each key gets a source row, so a later import sharing any one finds the same
+  opportunity. Concurrent imports of the same posting: the unique key conflicts and the import
+  retries once, which then finds the other's rows. Same employer + title is only a "possibly the
+  same job" note (AC-10). Dedup and companies are per user (I5).
+- **URLs**: lowercase scheme and host; fragment, default port and userinfo dropped; only known
+  tracking or session parameters removed (`utm_*`, `gclid`, `token`, `;jsessionid`, `gh_src`, ...);
+  unknown parameters kept.
+- **Fetching**: `page_fetch.fetch_html()` (split out of `fetch_page()`, behaviour unchanged) does
+  the per-hop address check and pinned connection. `job_text.py` keeps paragraphs (block
+  elements) and reads JSON-LD `JobPosting`. Its description is preferred over the page body, and
+  its `datePosted` is the only page date used, never `dateModified` or `validThrough` (AC-13).
+  Limits: 60,000 characters, 400 paragraphs, 2,000 characters each, flagged `truncated`.
+- **Completeness**: complete = title + employer (or a listing that hides it) + at least 300
+  characters of description. Otherwise the reason lists every missing piece, with the fetch hint
+  ("often a sign-in wall") in place of "no description". The detail page's form fills only the
+  unknown fields (title, employer, description).
+- **Not yet**: the assessment queue (E2b), filters, pagination and review actions (E3a), editing
+  known fields, salary parsing, and fuzzy-match merge.

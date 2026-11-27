@@ -23,7 +23,8 @@ Author:
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Self
+from datetime import date
+from typing import Any, Literal, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -36,8 +37,20 @@ from pydantic_schemaforms import (
     render_form_html_async,
 )
 
-from ..functions.career import policy_forms, profile_forms, resume_service
+from ..functions.career import (
+    opportunity_service,
+    policy_forms,
+    profile_forms,
+    resume_service,
+)
 from ..functions.career.forms import form_options
+from ..functions.career.job_text import (
+    MAX_DESCRIPTION_CHARS,
+    build_description,
+    text_to_paragraphs,
+)
+from ..functions.career.job_urls import MAX_URL_CHARS, canonical_url
+from ..functions.career.opportunity_import import prepare_import
 from ..functions.career.policy_domain import policy_from_form, policy_to_form
 from ..functions.career.policy_import import import_policy
 from ..functions.career.policy_service import policy_store
@@ -176,6 +189,9 @@ async def career_dashboard(
             "ai_enabled": settings.career_ai_enabled,
             "search_enabled": settings.career_search_enabled,
             "documents": documents,
+            "opportunities": await opportunity_service.list_opportunities(
+                career_user.user_id, limit=5
+            ),
             "resumes": [
                 r
                 for r in await resume_service.list_resumes(career_user.user_id)
@@ -566,3 +582,217 @@ async def resume_action(
     if action == "delete":
         return _see_other(f"{RESUMES_URL}?msg=deleted")
     return _see_other(f"{RESUMES_URL}/{resume_id}?msg={done_msg}")
+
+
+# --- opportunities -------------------------------------------------------------
+
+OPPORTUNITIES_URL = "/career/opportunities"
+OPPORTUNITY_MESSAGES = {
+    "added": ("success", "Saved."),
+    "existing": (
+        "info",
+        "You already had this posting. It's been updated, not duplicated.",
+    ),
+    "described": ("success", "Details added."),
+}
+
+
+class OpportunityImportForm(FormModel):
+    url: str | None = Field(
+        None,
+        title="Posting URL",
+        max_length=MAX_URL_CHARS,
+        ui_element="url",
+        ui_help_text="On its own, the page is read for you. A page behind a sign-in "
+        "can't be read: paste the description too.",
+    )
+    title: str | None = Field(None, title="Job title", max_length=300)
+    company: str | None = Field(None, title="Employer", max_length=200)
+    company_confidential: bool = Field(
+        False, title="The listing hides the employer (confidential search)"
+    )
+    description: str | None = Field(
+        None,
+        title="Job description",
+        max_length=MAX_DESCRIPTION_CHARS,
+        ui_element="textarea",
+        ui_options={"rows": 12},
+    )
+    source_label: str = Field(
+        "Company site",
+        title="Where you found it",
+        min_length=1,
+        max_length=100,
+        examples=["Company site", "LinkedIn", "Recruiter email"],
+    )
+    requisition_id: str | None = Field(None, title="Requisition ID", max_length=100)
+    location: str | None = Field(None, title="Location", max_length=300)
+    work_mode: Literal["unknown", "onsite", "hybrid", "remote"] = Field(
+        "unknown",
+        title="Work mode",
+        ui_help_text="As the posting states it. 'Unknown' is fine.",
+    )
+    posted_date: date | None = Field(
+        None,
+        title="Date posted (if the posting says)",
+        ui_help_text="Not the date you found it; that's recorded separately.",
+    )
+
+    @model_validator(mode="after")
+    def enough_to_save(self) -> Self:
+        url = (self.url or "").strip()
+        text = (self.description or "").strip()
+        if url and canonical_url(url) is None:
+            raise ValueError("The URL must be a full http(s) address.")
+        if not url and not text:
+            raise ValueError("Give a posting URL or paste the description.")
+        if not url:
+            if not (self.title or "").strip():
+                raise ValueError("Without a URL, the job title is needed.")
+            if not (self.company or "").strip() and not self.company_confidential:
+                raise ValueError(
+                    "Without a URL, the employer is needed (or tick that the "
+                    "listing hides it)."
+                )
+        return self
+
+
+class OpportunityDetailsForm(FormModel):
+    """Completes an incomplete opportunity. Only unknown fields are filled."""
+
+    title: str | None = Field(None, title="Job title (if unknown)", max_length=300)
+    company: str | None = Field(None, title="Employer (if unknown)", max_length=200)
+    company_confidential: bool = Field(False, title="The listing hides the employer")
+    description: str | None = Field(
+        None,
+        title="Job description",
+        max_length=MAX_DESCRIPTION_CHARS,
+        ui_element="textarea",
+        ui_options={"rows": 12},
+    )
+
+    @model_validator(mode="after")
+    def something_given(self) -> Self:
+        given = (self.title, self.company, self.description)
+        if not any((v or "").strip() for v in given) and not self.company_confidential:
+            raise ValueError("Fill in at least one of the fields.")
+        return self
+
+
+def _opportunity_page(request: Request, template: str, **context):
+    return templates.TemplateResponse(
+        request=request, name=f"career/{template}", context=context
+    )
+
+
+@router.get("/opportunities", response_class=HTMLResponse)
+async def opportunities_list(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    return _opportunity_page(
+        request,
+        "opportunities.html",
+        opportunities=await opportunity_service.list_opportunities(career_user.user_id),
+    )
+
+
+NEW_OPPORTUNITY_URL = f"{OPPORTUNITIES_URL}/new"
+
+
+@router.get("/opportunities/new", response_class=HTMLResponse)
+async def opportunity_new(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    form_html = await render_form_html_async(
+        OpportunityImportForm, **form_options(request, NEW_OPPORTUNITY_URL)
+    )
+    return _opportunity_page(request, "opportunity_new.html", form_html=form_html)
+
+
+@router.post(
+    "/opportunities/new",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_csrf)],
+)
+async def opportunity_create(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    options = form_options(request, NEW_OPPORTUNITY_URL)
+    result = OpportunityImportForm.validate(await request.form(), **options)
+    if not result.is_valid:
+        form_html = await result.render_with_errors_async()
+        return _opportunity_page(request, "opportunity_new.html", form_html=form_html)
+    # The page fetch happens here, before any database transaction.
+    item = await prepare_import(result.data)
+    outcome = await opportunity_service.import_opportunity(career_user.user_id, item)
+    msg = "added" if outcome.created else "existing"
+    return _see_other(f"{OPPORTUNITIES_URL}/{outcome.opportunity_id}?msg={msg}")
+
+
+@router.get("/opportunities/{opportunity_id}", response_class=HTMLResponse)
+async def opportunity_detail(
+    request: Request,
+    opportunity_id: str,
+    msg: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    detail = await opportunity_service.get_opportunity(
+        career_user.user_id, opportunity_id
+    )
+    if detail is None:
+        raise HTTPException(status_code=404)
+    describe_html = None
+    if detail.row.completeness != "complete":
+        describe_html = await render_form_html_async(
+            OpportunityDetailsForm,
+            **form_options(
+                request, f"{OPPORTUNITIES_URL}/{opportunity_id}/description"
+            ),
+        )
+    return _opportunity_page(
+        request,
+        "opportunity.html",
+        detail=detail,
+        describe_html=describe_html,
+        message=OPPORTUNITY_MESSAGES.get(msg or ""),
+    )
+
+
+@router.post(
+    "/opportunities/{opportunity_id}/description",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_csrf)],
+)
+async def opportunity_add_description(
+    request: Request,
+    opportunity_id: str,
+    career_user: ModuleUser = Depends(require_career),
+):
+    detail = await opportunity_service.get_opportunity(
+        career_user.user_id, opportunity_id
+    )
+    if detail is None:
+        raise HTTPException(status_code=404)
+    submit_url = f"{OPPORTUNITIES_URL}/{opportunity_id}/description"
+    result = OpportunityDetailsForm.validate(
+        await request.form(), **form_options(request, submit_url)
+    )
+    if not result.is_valid:
+        return _opportunity_page(
+            request,
+            "opportunity.html",
+            detail=detail,
+            describe_html=await result.render_with_errors_async(),
+            message=None,
+        )
+    data = result.data
+    text = (data.get("description") or "").strip()
+    await opportunity_service.add_details(
+        career_user.user_id,
+        opportunity_id,
+        build_description(text_to_paragraphs(text)) if text else None,
+        title=(data.get("title") or "").strip() or None,
+        company=(data.get("company") or "").strip() or None,
+        company_confidential=bool(data.get("company_confidential")),
+    )
+    return _see_other(f"{OPPORTUNITIES_URL}/{opportunity_id}?msg=described")

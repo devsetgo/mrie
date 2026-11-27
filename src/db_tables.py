@@ -537,3 +537,106 @@ class CareerResumes(schema_base, async_db.Base):
     retired_at = Column(DateTime, nullable=True)
     is_default = Column(Boolean, nullable=False, default=False)
     key_version = Column(Integer, nullable=False, default=1)
+
+
+class CareerCompanies(schema_base, async_db.Base):
+    """Employers, per user. Name matching is per user only (I5)."""
+
+    __tablename__ = "career_companies"
+    __table_args__ = (
+        UniqueConstraint("user_id", "normalized_name", name="uq_career_company_name"),
+        {"comment": "Employers in a user's career search"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    display_name = Column(String(200), nullable=False)
+    normalized_name = Column(String(200), nullable=False)
+    domain = Column(String(255), nullable=True)
+
+
+class CareerOpportunities(schema_base, async_db.Base):
+    """
+    One canonical job posting, which can be reached through several sources.
+    Posting text is public, so it's plaintext; the private DB keeps the fact
+    that this user is looking at it.
+    """
+
+    __tablename__ = "career_opportunities"
+    __table_args__ = {"comment": "Job opportunities in a user's career search"}
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    company_id = Column(
+        String, ForeignKey("career_companies.pkid"), nullable=True, index=True
+    )
+    # Only when the listing hides the employer; otherwise company_id is set.
+    company_confidential = Column(Boolean, nullable=False, default=False)
+    title = Column(String(300), nullable=False)
+    normalized_title = Column(String(300), nullable=False, index=True)
+    canonical_url = Column(String(2000), nullable=True)
+    requisition_id = Column(String(100), nullable=True)
+    location_text = Column(String(300), nullable=True)
+    remote_mode = Column(String(20), nullable=False, default="unknown")
+    first_seen_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, nullable=False)
+    # Only from the posting itself (JSON-LD datePosted) or the user; never an
+    # "updated" date (AC-13). posted_date_source says which.
+    posted_at = Column(DateTime, nullable=True)
+    posted_date_source = Column(String(20), nullable=True)
+    availability_state = Column(String(20), nullable=False, default="unverified")
+    review_state = Column(String(20), nullable=False, default="new", index=True)
+    # "complete", or "incomplete" with a reason (no usable description).
+    completeness = Column(String(20), nullable=False, default="incomplete")
+    incomplete_reason = Column(String(300), nullable=True)
+
+
+class CareerOpportunitySources(schema_base, async_db.Base):
+    """
+    How an opportunity was reached. identity_key is the deterministic
+    identity (spec 9.2: provider board + ID, then company + requisition, then
+    canonical URL, then exact pasted text); the unique constraint makes a
+    repeated import attach to the same opportunity instead of duplicating it.
+    """
+
+    __tablename__ = "career_opportunity_sources"
+    __table_args__ = (
+        UniqueConstraint("user_id", "identity_key", name="uq_career_source_identity"),
+        {"comment": "Where each career opportunity was found"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    opportunity_id = Column(
+        String, ForeignKey("career_opportunities.pkid"), nullable=False, index=True
+    )
+    source_type = Column(String(30), nullable=False)  # manual_paste, manual_url
+    source_label = Column(String(100), nullable=False)  # what the user called it
+    identity_key = Column(String(2100), nullable=False)
+    canonical_url = Column(String(2000), nullable=True)
+    discovered_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, nullable=False)
+    fetch_status = Column(String(20), nullable=False)  # ok, failed, not_fetched
+
+
+class CareerJobSnapshots(schema_base, async_db.Base):
+    """
+    An immutable copy of a posting's text as normalized paragraphs with IDs
+    (j1, j2, ...). The latest captured_at is the current one. Assessments
+    cite paragraph IDs of a specific snapshot.
+    """
+
+    __tablename__ = "career_job_snapshots"
+    __table_args__ = (
+        UniqueConstraint("opportunity_id", "content_hash", name="uq_career_snapshot"),
+        {"comment": "Normalized text snapshots of career job postings"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    opportunity_id = Column(
+        String, ForeignKey("career_opportunities.pkid"), nullable=False, index=True
+    )
+    source_id = Column(
+        String, ForeignKey("career_opportunity_sources.pkid"), nullable=True
+    )
+    content_hash = Column(String(64), nullable=False)
+    paragraphs_json = Column(JSON, nullable=False)  # [{"id": "j1", "text": ...}]
+    truncated = Column(Boolean, nullable=False, default=False)
+    captured_at = Column(DateTime, nullable=False, index=True)

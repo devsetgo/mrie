@@ -172,7 +172,12 @@ kind.
   Résumés (`functions/career/resume_service.py`) are stored whole in the
   DB, encrypted (`encrypt.encrypt_bytes`); their type comes from the file's
   signature (`resume_text.read_resume`), never the browser, and a résumé's
-  content never changes after upload.
+  content never changes after upload. Job postings are fetched with
+  `page_fetch.fetch_html()` (the same per-hop address checks as Links) and
+  reduced to plain-text paragraphs (`functions/career/job_text.py`); external
+  HTML is never stored or rendered. Dedup is by deterministic identity only
+  (`opportunity_service.py` docstring); same title + employer is just a
+  "possible duplicate" note.
 
 All of `notes.py`/`web_links.py`/the write endpoints in `about.py` require
 `Depends(check_login)`
@@ -185,7 +190,8 @@ agnostic to how the session was populated.
   `WebLinks`, `Categories`, `Notifications`, `WebAuthnCredentials`,
   `AboutPage`, `AboutImages`, and the career tables `CareerProfiles`,
   `CareerProfileVersions`, `CareerPolicies`, `CareerPolicyVersions`,
-  `CareerResumes`). Notes'
+  `CareerResumes`, `CareerCompanies`, `CareerOpportunities`,
+  `CareerOpportunitySources`, `CareerJobSnapshots`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`

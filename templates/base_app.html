@@ -127,6 +127,9 @@
       <a class="list-group-item list-group-item-action{{ ' active' if p == '/career' or p == '/career/' else '' }}" href="/career" data-mdb-ripple-init>
         <i class="fa-solid fa-briefcase fa-fw me-2"></i>Dashboard
       </a>
+      <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/opportunities') else '' }}" href="/career/opportunities" data-mdb-ripple-init>
+        <i class="fa-solid fa-list-check fa-fw me-2"></i>Opportunities
+      </a>
       <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/profile') else '' }}" href="/career/profile" data-mdb-ripple-init>
         <i class="fa-solid fa-id-card fa-fw me-2"></i>Profile
       </a>
