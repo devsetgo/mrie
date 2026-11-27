@@ -185,6 +185,12 @@ class Settings(BaseSettings):
     # browser only reports violations (logged via POST /csp-report) and
     # blocks nothing. Set True once the logs stay quiet in normal use.
     csp_enforce: bool = False
+    # Career module (docs/career/). All off by default: CAREER_ENABLED shows
+    # the module (404 while off); the other two gate paid OpenAI calls and
+    # scheduled discovery, so turning the module on never starts spending.
+    career_enabled: bool = False
+    career_ai_enabled: bool = False
+    career_search_enabled: bool = False
 
     @model_validator(mode="before")
     @classmethod

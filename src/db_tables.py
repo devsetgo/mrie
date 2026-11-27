@@ -24,6 +24,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    UniqueConstraint,
     event,
 )
 from sqlalchemy.orm import class_mapper, relationship
@@ -406,3 +407,57 @@ class Notifications(schema_base, async_db.Base):
         return {
             c.key: getattr(self, c.key) for c in class_mapper(self.__class__).columns
         }
+
+
+# --- Career module (docs/career/) -------------------------------------------
+# Every career table carries user_id, child tables included, and every query
+# filters on it (docs/career/E0_ASSESSMENT.md section 7, I1). No relationship()
+# back to Users and no ON DELETE CASCADE: deleting a user must go through the
+# career purge (I8), so with foreign_keys=ON a plain user delete fails rather
+# than silently dropping or orphaning career history.
+# Encrypted columns hold Fernet tokens (functions/encrypt.py). key_version
+# records which key wrote them, so a separate career key can come later.
+
+
+class CareerProfiles(schema_base, async_db.Base):
+    """One row per user: the profile being edited, not yet approved."""
+
+    __tablename__ = "career_profiles"
+    __table_args__ = {"comment": "Career profile drafts, one per user"}
+
+    user_id = Column(
+        String, ForeignKey(USERS_PKID_FK), nullable=False, unique=True, index=True
+    )
+    # The pydantic-schemaforms save_steps wizard state, between steps.
+    encrypted_wizard_state = Column(LargeBinary, nullable=True)
+    # A complete, validated profile waiting for approval.
+    encrypted_draft = Column(LargeBinary, nullable=True)
+    draft_updated_at = Column(DateTime, nullable=True)
+    key_version = Column(Integer, nullable=False, default=1)
+
+
+class CareerProfileVersions(schema_base, async_db.Base):
+    """
+    Approved profiles. Never updated or deleted: assessments reference the
+    exact version they were made with. The active version is the highest
+    version_no, so there's no pointer column to keep in sync.
+    """
+
+    __tablename__ = "career_profile_versions"
+    __table_args__ = (
+        UniqueConstraint("user_id", "version_no", name="uq_career_profile_version"),
+        {"comment": "Immutable approved career profile versions"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    profile_id = Column(
+        String, ForeignKey("career_profiles.pkid"), nullable=False, index=True
+    )
+    version_no = Column(Integer, nullable=False)
+    schema_version = Column(String(20), nullable=False)
+    encrypted_profile_json = Column(LargeBinary, nullable=False)
+    # sha256 of the canonical JSON, so "approve the same thing twice" and
+    # "approve what I reviewed" can be checked without decrypting.
+    content_hash = Column(String(64), nullable=False)
+    approved_at = Column(DateTime, nullable=False)
+    key_version = Column(Integer, nullable=False, default=1)

@@ -1,0 +1,9 @@
+{% extends "base_app.html" %}
+{% block page_title %}Edit career profile{% endblock %}
+{% block page_head_title %}Edit career profile{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/profile">Profile</a> / Edit{% endblock %}
+{% block body %}
+<p class="text-muted">Each step is saved, encrypted, when you press Next. Nothing changes your approved profile until you approve the draft.</p>
+{# Library output: it escapes every value it renders. #}
+<div class="card"><div class="card-body">{{ form_html | safe }}</div></div>
+{% endblock %}

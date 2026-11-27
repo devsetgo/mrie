@@ -13,11 +13,16 @@ nonce="{{ csp_nonce() }}" (a Jinja global, see src/resources.py) or the
 browser refuses to run them once the policy is enforced. Inline event
 handlers (onclick=...) can't carry a nonce at all - attach listeners from a
 nonce'd script instead.
+
+pydantic-schemaforms writes its own <script>/<style> tags. The middleware
+opens csp_nonces() around each request, so every render and validate call in
+that request puts the same nonce on them. Never regex-rewrite its output.
 """
 
 import secrets
 from urllib.parse import urlsplit
 
+from pydantic_schemaforms import csp_nonces
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.settings import settings
@@ -139,7 +144,10 @@ class SecurityHeadersMiddleware:
                 message["headers"] = headers
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        # style_nonce too, although style-src allows 'unsafe-inline' today: a
+        # nonce on a <style> tag is harmless now and needed if that tightens.
+        with csp_nonces(script_nonce=nonce, style_nonce=nonce):
+            await self.app(scope, receive, send_with_headers)
 
 
 # Violation reports are public, unauthenticated input: cap what is read and

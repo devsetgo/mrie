@@ -1,0 +1,8 @@
+{% extends "base_app.html" %}
+{% block page_title %}Import career profile{% endblock %}
+{% block page_head_title %}Import career profile{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/profile">Profile</a> / Import{% endblock %}
+{% block body %}
+{# Library output: it escapes every value it renders. #}
+<div class="card"><div class="card-body">{{ form_html | safe }}</div></div>
+{% endblock %}

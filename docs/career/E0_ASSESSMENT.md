@@ -1,0 +1,243 @@
+# Career module — E0 assessment
+
+**Date:** 2026-11-26 · **Branch inspected:** `dev` @ `b2166d5` (version 2026.11.21-002)
+**Scope:** E0 only: assessment and plan, no implementation code. All checks below used
+synthetic data. No production access, no live API calls.
+
+## 1. Baseline
+
+| Check | Result |
+|---|---|
+| `make test` (pre-commit + pytest -n auto) | **415 passed**, exit 0, 47 s. 10 warnings (SQLite `cache` URI arg, one `utcnow()` deprecation in a test) |
+| `alembic upgrade head` + `alembic check` on a fresh file DB | Clean: "No new upgrade operations detected". One revision (`93c7e052d8d6_sqlite_baseline`) |
+| Python | 3.14.10 (matches `>=3.14`) |
+| Pins checked | fastapi 0.165.0, pydantic 2.14.4, openai 3.57.0, SQLAlchemy 2.1.9, devsetgo-lib 2026.10.24.1 |
+
+## 2. Spec vs. current code
+
+Most of the spec's description of the codebase (section 2.1) is accurate. Differences that matter:
+
+| # | Area | Spec assumes | Actual | Proposed change |
+|---|---|---|---|---|
+| D1 | **CSRF** | "library or project CSRF token verified server-side" | **No CSRF tokens anywhere.** Mutations rely on POST + `SameSite` (default `Lax` in `settings.py`, `Strict` in `deploy/.env.pre-prd` and `.env.sample`) | Add a small `src/functions/csrf.py` (session token, `hmac.compare_digest`). Use it on `/career` only. Retrofitting Notes/Links is a separate decision |
+| D2 | **SchemaForms + CSP** | Works under the nonce CSP | Rendered forms contain **1–2 inline `<script>` blocks with no nonce** (~30 KB JS for a nested form). The library has no nonce option. Under `CSP_ENFORCE=True` they'd be blocked | See section 3 |
+| D3 | **SchemaForms HTML comments** | — | `include_html_markers` defaults to `True`, which emits `<!--- Start/End -->` comments. That breaks the repo's "no HTML comments" rule | Adapter always passes `include_html_markers=False` |
+| D4 | **Conditional fields** | `show_when` validates | `show_when` is visual only: `mode="url"` with an empty URL **validated successfully** in the spike | Every conditional requirement needs a `@model_validator`. The spec already says "validate conditional fields on server"; it's just a known trap |
+| D5 | **Notifications** | Existing in-app notification UI | `Notifications` is **write-only**: notes write rows, and no template or route reads them. Its schema is note-specific (`note_id`) | Option B: a separate `career_notification_outbox` shown on the career dashboard. Leave `Notifications` alone |
+| D6 | **Résumé extraction** | Reuse | `resume_text.py` reuses fine, but **silently truncates** to 20,000 chars and the first 15 PDF pages. The spec forbids silent truncation | Career import calls the extractor and records `truncated=True` when the cap is hit, so the draft is marked partial. No change to the About flow |
+| D7 | **Encryption** | Authenticated encryption | `encrypt.py` is Fernet (AES-128-CBC + HMAC, so authenticated) keyed from PHRASE/SALT. It's **text only** (`str`), with no key version | Add `encrypt_bytes`/`decrypt_bytes` beside the existing functions, same key. Add a `key_version` column (default 1) on career encrypted columns so a separate key can be introduced later without guessing |
+| D8 | **Transactions** | Atomic upserts, leases | `db_ops` methods each commit on their own. `async_db.get_db_session()` is available for explicit multi-statement transactions | Career repository uses `get_db_session()` + `sqlalchemy.dialects.sqlite.insert(...).on_conflict_do_nothing/update` for upserts and conditional `UPDATE ... WHERE lease_expires_at < now` for leases. Simple reads stay on `db_ops` |
+| D9 | **Analytics** | "exclude career pages from external analytics" | `base_app.html` loads Plausible on **every** authenticated page when configured | Skip the Plausible tag when the path starts with `/career`. It only ever sees URLs, but job IDs and page names still say "job search" |
+| D10 | **Upload size** | 10 MiB proposed | About uploads cap at 5 MB | Use 5 MB for résumés too (a résumé is never 10 MB). One limit, one proxy setting |
+| D11 | **AI SDK** | `responses.parse` with Pydantic | Confirmed in openai 3.57: `responses.parse(text_format=Model, store=False, ...)` exists. Existing features use Chat Completions; leave them | Career uses the Responses API in its own module. `CAREER_QUALIFICATION_MODEL` has **no default** (the shared `openai_model` is `gpt-5-nano`, too small for qualification). Web search tool: verify in E5, mocked tests only until then |
+
+## 3. SchemaForms integration
+
+**Package:** `pydantic-schemaforms==26.4.6` (latest on PyPI, MIT). Requires `pydantic>=2.13,<3` ✓ and
+`pydantic-extra-types[all]>=2.11`. 2.11.1 is installed, but the `[all]` extra pulls in extra
+packages (phonenumbers, pycountry, pendulum, semver, ulid…) into the production image. That's
+acceptable but worth knowing.
+
+**Spike results** (installed to a scratch directory, not the container Python):
+
+- Nested sub-forms, repeating lists (`list[Employment]` → `list[Accomplishment]`), wizard with
+  `save_steps`, and `csrf_mode="required-provider"` all render.
+- Nested validation errors come back correctly shaped:
+  `{'jobs': {0: {'title': ..., 'start': ...}}}`.
+- No inline event handlers (`onclick=`), no `eval`/`new Function`, no external URLs.
+  `<style>` blocks are fine (`style-src 'unsafe-inline'` is already allowed).
+- **Blocker for enforced CSP:** un-nonced inline `<script>` (D2).
+
+**Options for D2:**
+
+| Option | Work | Risk |
+|---|---|---|
+| **A. MRIE adapter adds the nonce** (recommended now): `career/forms.py::render()` calls the library, then rewrites bare `<script>` → `<script nonce="…">` in the library's trusted output. Tested by asserting every `<script` in rendered career pages carries the request nonce | ~20 lines + tests | A library change to `<script type=…>` could slip past. The test catches that |
+| **B. Upstream `script_nonce=` option** in pydantic-schemaforms (same devsetgo org) | Small library PR + release | Needs a library release. Swap A for B once it ships |
+| C. Move the JS to a static file | Library doesn't expose it separately | Not available without editing the library, which its own rules forbid |
+
+Recommend **A now, B as a follow-up**. Form rendering uses `framework="bootstrap"`. MDB's CSS is
+Bootstrap-based and the Bootstrap 5.3.3 JS bundle is already loaded, so no extra assets. The
+visual fit gets checked on the first real page in E1.
+
+**Adapter contract** (`src/functions/career/forms.py`): one `RENDER_OPTIONS` builder taking the
+request. It sets `framework="bootstrap"`, `include_html_markers=False`, `autosave=False`,
+`csrf_mode="required-provider"` with the session token, no framework assets, and the nonce
+rewrite. Routes pass the same options to `validate()`/`validate_step()`.
+
+## 4. Plan: E1–E7 as small PRs
+
+Each PR is a vertical slice on a feature branch off `dev`, behind `CAREER_ENABLED=False`, with
+synthetic fixtures only. "Done" = tests pass, `alembic check` clean, a manual smoke test under
+passkey login with CSP enforced locally.
+
+### Release A (manual MVP)
+
+| PR | Content | Migration | FR / AC |
+|---|---|---|---|
+| **E1a** Foundation | Settings (`CAREER_ENABLED`, `CAREER_AI_ENABLED`, `CAREER_SEARCH_ENABLED`, all default False; added to `.env.sample` + `deploy/.env.pre-prd`). `src/endpoints/career.py` router with `Depends(check_login)` mounted only when enabled (404 otherwise). `csrf.py`. SchemaForms adapter (nonce, markers, CSRF). Sidebar section in `base_app.html` behind the flag. Plausible skipped on `/career`. Empty dashboard | none | FR-01; AC-01, 02, 04, 07 (adapter), 31 |
+| **E1b** Profile ✓ (section 11) | `career_profiles` + `career_profile_versions`. Profile `FormModel` (employment → repeating facts, education, leadership/finance nullable, work authorization statement). Draft saved encrypted server-side (`save_steps` wizard). Approve → immutable version with content hash. Paste-text import into a draft (no AI yet) | 1 | FR-02; AC-05 (manual part), 07, 32 |
+| **E1c** Search policy | `career_policies` + versions. Policy form (regions/tiers, work modes, compensation floor nullable, weights validated to 100, exclusions, degree policy). Approve → version | 1 | FR-02 (policy half); AC-18 (weight validation) |
+| **E1d** Résumé library | `career_resumes`. `encrypt_bytes`. Upload (PDF/DOCX/paste, 5 MB, type sniffing), extract text with truncation flag, approve/default, private download (`attachment`, `no-store`, safe filename) | 1 | FR-03; AC-06, 32 |
+| **E2a** Opportunity import | `career_companies`, `career_opportunities`, `career_opportunity_sources`, `career_job_snapshots`. Manual paste/URL import via `page_fetch` (guarded). Normalization, paragraph evidence IDs, URL canonicalization, identity precedence (a)–(c) with upsert. Incomplete state on fetch failure | 1 | FR-04; AC-08, 09, 10, 13, 21 |
+| **E2b** Qualification | `career_work_items`, `career_assessments`. Output Pydantic schema (strict, `extra='forbid'`), prompt v1 in repo, `responses.parse` behind `CAREER_AI_ENABLED`. Evidence-ID validation, deterministic eligibility, fit/coverage formula, priority tiers. Best-effort immediate run after commit; work item stays pending if it fails. **`career_usage_ledger`, `career_accounts` and the `reserve()` spend gate (section 10)**: no paid call without a ledger row. All tests mock the client | 1 | FR-05; AC-15–20, 38, 39 |
+| **E2c** Profile AI import | Optional structured extraction of a résumé into a draft (facts tagged `imported`) | none | FR-02; AC-05 |
+| **E3a** Review + dashboard | Opportunity list/filters/fragment pagination, detail page with evidence, shortlist/dismiss/reopen with reason, career outbox rows shown on dashboard | 1 (outbox) | FR-06; AC-12, 40 |
+| **E3b** Applications | `career_applications`, `career_events`. Record application (exact résumé version), stage transitions with events, follow-up dates | 1 | FR-07; AC-26, 37 |
+| **E3c** Export + release A | JSON export (in memory, authenticated, no-store). Docs (`CLAUDE.md` career section, `PROJECT_STATUS.md`). File-DB upgrade test on a copy | none | FR-16 core; AC-33, 35, 36 |
+
+### Release B (automation), planned after A is in use
+
+| PR | Content | FR / AC |
+|---|---|---|
+| **E4** Worker | `python -m src.functions.career.worker` CLI (`--dry-run`, `--process`, `--max-runtime`, `--max-items`), schema check like `startup_event`, `career_search_sources`/`runs`/`usage_ledger`, leases with fencing token, budget reservation, host timer example in `deploy/` | FR-08; AC-22–24, 27 |
+| **E5** Discovery | OpenAI web search adapter (generic queries only), leads stored unverified until fetched; optional Gmail label adapter | FR-09/10; AC-28, 30 |
+| **E6** ATS feeds | Company registry; Greenhouse/Lever/Ashby adapters with allowlisted hosts and validated board keys; closure/miss logic | FR-11/13; AC-11, 14, 29 |
+| **E7** Alerts + metrics | Outbox delivery, digests, source health, funnel metrics page | FR-12/14; AC-25, 34 |
+
+**Dependencies:** E1a → everything. E1b + E1c → E2b (qualification needs approved versions).
+E1d → E3b (application references a résumé version). E2a → E2b → E3a. E4 needs E2b's work items.
+
+## 5. Owner decisions (answered 2026-11-26)
+
+1. **CSP:** adapter nonce rewrite now (option A). The owner adds `script_nonce` to
+   pydantic-schemaforms (option B, spec in `SCHEMAFORMS_CHANGES.md`), and MRIE switches to it once released.
+2. **CSRF:** career routes first. Notes/Links/About are retrofitted in separate PRs, **before release**.
+3. **Encryption:** same rules as Notes (PHRASE/SALT Fernet key), with `key_version` columns.
+   The owner must be able to **extract decrypted career data** (FR-16 export, E3c). Note:
+   mrie has no Notes export today, only CSV import.
+4. **Docs:** this folder (`docs/career/`) is committed. The private profile seed stays in
+   the gitignored `career_module/` folder.
+5. **Branch:** `feature/career`, created from `dev` after fast-forwarding `dev` to `main`
+   (main was one merge commit ahead; no rebase needed).
+6. **Dependency:** `pydantic-schemaforms==26.4.6` added to `requirements/prd.txt`.
+   Converting the site's other forms to SchemaForms is tracked separately, in other PRs.
+
+Not needed until later: qualification model ID and OpenAI budget (E2b), host scheduler access (E4), mailbox/OAuth (E5), notification channel (E7).
+
+## 6. Risks
+
+- **Scope.** The spec is a large program. Release A alone is ~10 PRs. The job search benefits from
+  E2a + E2b + E3b soonest; consider trimming E1b's wizard to a single long form if it slows that down.
+- **SchemaForms in MDB shell:** Bootstrap classes under MDB CSS may look slightly off. Cosmetic only.
+- **SQLite concurrency** for leases is only provable with a file DB and two processes. E4 tests need that, not the in-memory driver.
+- **Model choice/cost** is unverified until the owner picks a model; all CI tests mock the API.
+
+## 7. Per-user isolation (owner requirement, 2026-11-27)
+
+The owner is the only user today, but the module must be usable by other people later, with
+each user's data kept apart. The spec lists "multi-tenant SaaS" as a non-goal. That still
+holds: there are no organisations, billing or shared workspaces. What's required is that
+every career row belongs to exactly one user and no other user can read it.
+
+| # | Decision | Why |
+|---|---|---|
+| I1 | **`user_id` on every career table**, including the child tables the spec scopes only through a parent (`*_versions`, `career_opportunity_sources`, `career_job_snapshots`, `career_assessments`, `career_events`, `career_search_runs`). `NOT NULL`, FK to `users.pkid`, indexed. Unique constraints start with `user_id` | Every query can filter on `user_id` directly. A forgotten join can't leak another user's rows |
+| I2 | **The user ID comes only from the session.** The router dependency returns a `ModuleUser`; repository functions take `user_id` as a required argument. Nothing reads a row by `pkid` alone. Another user's row returns **404**, the same as a missing row | Doesn't confirm that someone else's ID exists |
+| I3 | **No admin bypass.** `web_links.py` lets `is_admin` read any user's link; career must not copy that. Admin means "manages invites and access", not "reads other users' data" | The owner is admin, and invited users need to trust that |
+| I4 | **Module access in `users.roles`** (JSON, already on the table): `{"career": true}`. `require_module("career")` reads the user row on every request, so revoking access takes effect at once. The admin always has access. Module disabled or no access → 404 | An invite then only has to set roles. Nothing to migrate |
+| I5 | **Nothing shared between users** in Release A, companies and job postings included. No cross-user dedupe of postings | A shared catalogue would show one user which companies another is looking at |
+| I6 | **One encryption key for all users** (PHRASE/SALT, as Notes). Isolation is enforced by the app, not by cryptography: whoever runs the server can decrypt everyone's data. Invitees must be told that. `key_version` leaves room for per-user keys later | Per-user keys need key management the site doesn't have |
+| I7 | **AI cost and the worker (E4+)**: budgets and `career_usage_ledger` are per user, plus a global cap. The worker takes work fairly across users, and one model call never mixes two users' data | One user can't spend the shared budget or see another's profile in a prompt |
+| I8 | **Export and deletion are per user.** Export holds only the requester's rows. Deleting a user purges their career rows explicitly, in one transaction | The spec soft-retires by default, so `CASCADE` alone isn't enough |
+| I9 | **Tests**: `tests/helpers.py::login_as(client, user_id)` signs a session for any user. Every career route that takes an ID gets a two-user test: user B gets 404 on user A's IDs, and A's rows never appear in B's lists | Proves I1–I3 on every route, not just once |
+
+## 8. Invites (follow-up, separate PRs)
+
+Not part of the career release. These are the prerequisites in today's code:
+
+- **Login is single-admin.** `users.py` only lets `settings.admin_user` register or log in,
+  and every login sets `session["is_admin"] = True`. Invites need login for any active user
+  with a passkey (find the user from the credential), with `is_admin` read from the row.
+- **The Links admin bypass** (`web_links.py`, the two `not user_info.get("is_admin")` checks) must go,
+  and Notes, note metrics, notifications, CSV imports and the AI background tasks need an audit
+  that every query filters on `user_id`.
+- **The About page** stays a single, admin-only page.
+- **Notes access**: gate it with `require_module("notes")` too. The admin keeps access, so
+  current behaviour doesn't change.
+
+Sketch: a `user_invites` table (SHA-256 of the token only, never the token; label; modules
+granted; `expires_at`; `used_at`; `created_by`). An admin page creates and revokes invites. The
+invite link opens passkey registration, which creates a new `users` row with the invite's roles.
+Each invite works once, expires soon and is rate-limited. The admin's own
+`REGISTRATION_BOOTSTRAP_TOKEN` flow doesn't change.
+
+## 9. Changes since the E0 review
+
+- **pydantic-schemaforms 26.4.7** ships CSP nonces, through a different API from the one
+  `SCHEMAFORMS_CHANGES.md` proposed: `csp_nonces(script_nonce=, style_nonce=)` is opened once per request in the
+  middleware, and every render or validate call in that request uses it. The library docs say
+  not to regex-rewrite output, so option A (adapter rewrite) is **dropped**. `SecurityHeadersMiddleware` opens
+  `csp_nonces()`, and the career adapter has no nonce code.
+- **No htmx nonce config.** The library docs suggest `htmx.config.inlineScriptNonce` for
+  swapped-in forms. With it set, htmx puts the page's nonce on every script in every swapped
+  fragment, on Notes and Links pages too, so the CSP no longer blocks an injected script there.
+  The library's wizard is full-page-only anyway. Career forms render as full pages. htmx is
+  still fine for fragments without scripts (lists, pagination).
+- **The usage ledger moves from E4 to E2b**, where the first paid call is made (section 10).
+- **The router is always mounted**, not mounted only when enabled. `require_module("career")`
+  returns 404 while `CAREER_ENABLED=False`. The behaviour is the same, and tests can turn it on
+  without rebuilding the app.
+
+## 10. Admin: usage and pausing users (owner requirement, 2026-11-27)
+
+The owner pays for every user's AI calls, so the admin needs to see usage per user and be able
+to stop any user except the admin. The admin must not see what a user is applying to. This fits
+I3: the admin reads *usage*, never *content*.
+
+**One spend gate, from the first paid call (E2b).** Every OpenAI call in the module goes through
+one function, `career/spend.py::reserve()`, and there's no other route to the client. It checks,
+in order: `CAREER_AI_ENABLED`; the user isn't paused; the user's monthly cap; the site-wide daily
+and monthly caps. Then it writes a `career_usage_ledger` row and settles it after the call. The
+ledger holds only who, when, operation type, model, tokens and cost. It has no free-text column,
+so it can't hold job or profile content.
+
+**`career_accounts`**, one row per user (no row = defaults), created in E2b with the ledger:
+`user_id` (unique), `ai_paused`, `search_paused`, `monthly_ai_budget_minor` (null = the site
+default), `paused_at`, `paused_reason` (the admin's own note).
+
+**Three levels of stopping a user**, each reversible, none of them deleting data:
+
+| Level | Effect | How |
+|---|---|---|
+| Pause spending | The user keeps the module and all their data. Manual import and tracking still work. No paid calls, no scheduled search | `career_accounts.ai_paused` / `search_paused`, or a cap of 0. Checked in `reserve()` and by the worker |
+| Suspend the module | `/career` is a 404 for them | Remove `"career"` from `users.roles` (already works, E1a) |
+| Lock the account | They can't use the site at all | `users.is_locked`. **Gap today:** `check_login` doesn't look at `is_locked` or `is_active`, so a locked user's existing session still reaches Notes and Links. Fix with the invite work |
+
+**The admin can't be stopped.** Every pause, suspend or lock action refuses a target with
+`is_admin`, and `reserve()` skips the pause and per-user cap for the admin. The site-wide caps
+still apply to the admin: they're the protection against a runaway loop.
+
+**Admin usage page** (built with invites, when there's a second user to show). Per user: name,
+status, last login, AI calls, tokens and cost this month and in total, scheduled searches run,
+**counts** of opportunities and applications (owner decision, 2026-11-27), and the pause
+controls. Not shown: companies, job titles, application details, scores, résumés, profile. The
+page reads rows only from `users`, `career_accounts` and `career_usage_ledger`. From every other
+career table it runs `COUNT(*) ... GROUP BY user_id` and nothing else, and a test asserts that.
+Invited users are told the admin can see their usage, cost and these counts, and can pause them.
+
+**Deleting a user** stays separate from pausing: export offered first, then the purge in I8.
+
+## 11. E1b as built (2026-11-27)
+
+- **Tables:** `career_profiles` (one per user: encrypted wizard state between steps, encrypted
+  complete draft) and `career_profile_versions` (immutable, `unique(user_id, version_no)`,
+  `content_hash`). Both carry `user_id` (I1) and `key_version`. Migration `e81473420ad4`, tested
+  upgrade → downgrade → upgrade on a file DB; `alembic check` clean.
+- **No `active_version_id` pointer.** The active version is the highest `version_no`, so there's
+  no cyclic foreign key to keep in sync. Add a pointer only if rollback to an older version is needed.
+- **Stored contract** `profile_domain.py::CareerProfileV1` (frozen, `extra="forbid"`), separate
+  from the wizard forms. Money is in minor units. Unknown is `None`.
+- **Fact IDs** (`f-` + 8 hex) are stable. A fact keeps its hidden-field ID if well formed and
+  unused, otherwise reuses the ID of the same statement under the same employer in the current draft
+  or approved version, otherwise gets a new one. So re-importing the same file approves as
+  "unchanged". Removing a fact retires it; old versions keep it.
+- **Approve** posts the hash of the draft the page showed; a draft changed since is refused
+  ("stale"). One transaction: read draft, insert version, clear draft.
+- **Import:** instead of the planned paste-text import (useless without AI), the seed format
+  (`schema_version: "draft-1.0"`, YAML or JSON) is imported into a draft, facts marked `imported`.
+  Only the `profile` section is read. Citizenship isn't stored: `us_citizen: true` only sets
+  "authorized to work" to yes. Adds **PyYAML 6.0.4** to `prd.txt` (`safe_load`, 256 KB cap).
+- **Library notes:** a wizard step whose sub-form has no default fails with "Field required"
+  when nothing on it is filled in, so every step has a `default_factory`. `render_async` runs in a
+  thread and keeps the CSP nonce (contextvars are copied).

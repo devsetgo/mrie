@@ -60,6 +60,21 @@ def csp_nonce(context) -> str:
 templates.env.globals["csp_nonce"] = csp_nonce
 
 
+@pass_context
+def nav_has_module(context, module: str) -> bool:
+    """Whether the sidebar shows a module's links, e.g. nav_has_module("career")."""
+    request = context.get("request")
+    if request is None:
+        return False
+    # Imported here: module_access imports db_ops from this module.
+    from .functions.module_access import nav_has_module as _nav_has_module
+
+    return _nav_has_module(request, module)
+
+
+templates.env.globals["nav_has_module"] = nav_has_module
+
+
 def safe_href(url) -> str:
     """
     Jinja filter for `<a href="{{ link.url | safe_href }}">`: the URL itself

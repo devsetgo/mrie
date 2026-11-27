@@ -13,11 +13,32 @@
 	// Same layout the compose file used: the parent dir mounted at /workspaces.
 	"workspaceMount": "source=${localWorkspaceFolder}/..,target=/workspaces,type=bind,consistency=cached",
 	"workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+	// Share the host's Claude Code data (memory, transcripts, settings, login,
+	// skills) with the container, so it survives rebuilds. Runs on the host:
+	// it creates the mount sources if missing, then writes this project's
+	// memory-folder key (host repo path, non-alphanumerics -> "-") to a
+	// gitignored env file, since the key differs per contributor.
+	"initializeCommand": "mkdir -p \"$HOME/.claude\" \"$HOME/claude-config\" && printf 'CLAUDE_CODE_PROJECT_DIR_NAME=%s\\n' \"$(cd '${localWorkspaceFolder}' && pwd -P | sed 's/[^A-Za-z0-9]/-/g')\" > '${localWorkspaceFolder}/.devcontainer/.claude.env'",
+	// Same absolute paths as on the host, so symlinks and hook commands that
+	// claude-config's install.sh wrote with host paths resolve here too.
+	"mounts": [
+		"source=${localEnv:HOME}/.claude,target=${localEnv:HOME}/.claude,type=bind",
+		"source=${localEnv:HOME}/claude-config,target=${localEnv:HOME}/claude-config,type=bind"
+	],
+	"containerEnv": {
+		"CLAUDE_CONFIG_DIR": "${localEnv:HOME}/.claude",
+		// Stops a dotfiles run of install.sh in the container re-pointing the
+		// shared links at a container-local clone.
+		"DSG_SHARED_CLAUDE_DIR": "1"
+	},
 	"runArgs": [
 		"--init",
 		"--privileged",
 		"-v",
-		"/var/run/docker.sock:/var/run/docker.sock"
+		"/var/run/docker.sock:/var/run/docker.sock",
+		// CLAUDE_CODE_PROJECT_DIR_NAME, written by initializeCommand above.
+		"--env-file",
+		"${localWorkspaceFolder}/.devcontainer/.claude.env"
 	],
 	"forwardPorts": [
 		5000,

@@ -1,0 +1,31 @@
+{% extends "base_app.html" %}
+{% block page_title %}Career{% endblock %}
+{% block page_head_title %}Career{% endblock %}
+{% block page_breadcrumb %} Career{% endblock %}
+{% block body %}
+<div class="card mb-3">
+  <div class="card-body">
+    <h2 class="h5 card-title">Profile</h2>
+    {% if profile_version %}
+    <p class="card-text">Approved, version {{ profile_version }}.{% if profile_has_draft %} You also have an unapproved draft.{% endif %}</p>
+    {% elif profile_has_draft %}
+    <p class="card-text">You have a draft that isn't approved yet. Job assessments need an approved profile.</p>
+    {% else %}
+    <p class="card-text">Nothing here yet. Start with your profile: job assessments use it.</p>
+    {% endif %}
+    <a class="btn btn-primary btn-sm" href="/career/profile">Open profile</a>
+  </div>
+</div>
+<div class="card">
+  <div class="card-body">
+    <p class="card-text">
+      Your search policy, résumés and opportunities will appear here.
+      Only you can see them.
+    </p>
+    <ul class="list-unstyled small text-muted mb-0">
+      <li><i class="fa-solid fa-robot fa-fw me-1"></i>AI analysis: {{ 'on' if ai_enabled else 'off' }}</li>
+      <li><i class="fa-solid fa-magnifying-glass fa-fw me-1"></i>Scheduled search: {{ 'on' if search_enabled else 'off' }}</li>
+    </ul>
+  </div>
+</div>
+{% endblock %}

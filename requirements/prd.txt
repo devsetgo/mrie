@@ -6,7 +6,9 @@ markdown-it-py==4.3.0 # From 4.2.0 | Vulnerabilities: None
 nameparser==3.1.0 # From 2.4.2 | Vulnerabilities: None
 nh3==0.3.8 # From 0.3.7 | Vulnerabilities: None
 openai==3.57.0 # From 3.35.0 | Vulnerabilities: None
+pydantic-schemaforms==26.4.7
 pydantic[email]==2.14.4 # From 2.14.1 | Vulnerabilities: None
 pypdf==7.1.1 # From 6.21.1 (Vulnerabilities: GHSA-6c7f-9265-g8fw, GHSA-jr96-gvgh-j3r4, GHSA-gmh7-3g9r-mjh5, GHSA-62m5-6wh8-28x7, GHSA-42gh-23hr-vphw +5 more) | Vulnerabilities: None
 python-dateutil==4.0.0 # From 2.9.0.post0 | Vulnerabilities: None
+PyYAML==6.0.4
 webauthn==3.0.1 # Vulnerabilities: None

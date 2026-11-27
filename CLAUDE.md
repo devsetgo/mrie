@@ -155,6 +155,18 @@ kind.
   `about/edit.html` extends `base_app.html` (admin shell) — the one place
   in the app where a single feature spans both layout roots.
 
+- `career.py` — Career module (`docs/career/`), in progress. Every route
+  depends on `require_module("career")` (`functions/module_access.py`):
+  404 while `CAREER_ENABLED` is off or the user lacks access (admin, or
+  `users.roles["career"] is True`, read from the DB on every request).
+  Career data is **per user, with no admin bypass**: every table has
+  `user_id`, every query filters on the `ModuleUser` the dependency
+  returns, and another user's row is a 404. POST routes also depend on
+  `functions/csrf.py::require_csrf`. Forms are pydantic-schemaforms,
+  with options from `functions/career/forms.py::form_options()` passed to
+  both render and `validate()`. Two-user tests use `tests/helpers.py`
+  (`create_user`, `login_as`).
+
 All of `notes.py`/`web_links.py`/the write endpoints in `about.py` require
 `Depends(check_login)`
 (`src/functions/login_required.py`) except the login/register ceremony
@@ -164,7 +176,8 @@ agnostic to how the session was populated.
 ### Data layer
 - `src/db_tables.py` — SQLAlchemy models (`Users`, `Notes`, `NoteMetrics`,
   `WebLinks`, `Categories`, `Notifications`, `WebAuthnCredentials`,
-  `AboutPage`, `AboutImages`). Notes'
+  `AboutPage`, `AboutImages`, and the career tables `CareerProfiles`,
+  `CareerProfileVersions`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`
@@ -210,7 +223,12 @@ is a `POST` with a `303` redirect, never a `GET`: a cross-site top-level
 `src/functions/security_headers.py` sends a CSP with a per-request nonce
 (Report-Only until `CSP_ENFORCE=True`; violations are logged via
 `POST /csp-report`). Every `<script>` tag, inline or not, needs
-`nonce="{{ csp_nonce() }}"`. Never write inline event handlers
+`nonce="{{ csp_nonce() }}"`. pydantic-schemaforms gets the same nonce
+from the `csp_nonces()` context the middleware opens per request; never
+pass it per call or regex it in. Don't set htmx's `inlineScriptNonce`: it
+puts the nonce on every script in every swapped fragment, which defeats the
+policy. A fragment that needs a script (a SchemaForms form) is rendered as
+a full page instead. Never write inline event handlers
 (`onclick="..."`): attach listeners from a nonce'd script. Never load a
 script, stylesheet or font from a CDN: vendor it under
 `static/vendor/<lib>-<version>/` and follow `static/vendor/README.md`

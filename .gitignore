@@ -192,3 +192,10 @@ cython_debug/
 *.temp
 .DS_Store
 Thumbs.db
+
+# Career module private owner data (real profile seed, handoff zip) - never commit:
+# the repo is public and `make release` runs git add -A. Generic docs live in docs/career/.
+career_module/
+
+# Per-contributor Claude Code project key, written by devcontainer initializeCommand
+.devcontainer/.claude.env
