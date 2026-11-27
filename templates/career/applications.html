@@ -1,0 +1,30 @@
+{% extends "base_app.html" %}
+{% block page_title %}Applications{% endblock %}
+{% block page_head_title %}Applications{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / Applications{% endblock %}
+{% block body %}
+<p class="text-muted">Applications you made yourself. Nothing here is sent to employers. To record one, open the job and choose “Record application”.</p>
+<div class="card">
+  {% if applications %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th scope="col">Role</th><th scope="col">Employer</th><th scope="col">Stage</th><th scope="col">Applied</th><th scope="col">Next follow-up</th><th scope="col">Résumé</th></tr></thead>
+      <tbody>
+        {% for a in applications %}
+        <tr{% if a.stage in closed_stages %} class="text-muted"{% endif %}>
+          <td><a href="/career/applications/{{ a.pkid }}">{{ a.title }}</a>{% if a.attempt_no > 1 %} <span class="badge bg-light text-muted">attempt {{ a.attempt_no }}</span>{% endif %}</td>
+          <td>{{ a.company or '' }}</td>
+          <td>{{ stages.get(a.stage, a.stage) }}</td>
+          <td>{{ a.submitted_at.strftime('%Y-%m-%d') if a.submitted_at else '—' }}</td>
+          <td>{{ a.next_followup_at.strftime('%Y-%m-%d') if a.next_followup_at and a.stage not in closed_stages else '' }}</td>
+          <td>{{ a.resume_label or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body"><p class="mb-0">No applications recorded yet.</p></div>
+  {% endif %}
+</div>
+{% endblock %}

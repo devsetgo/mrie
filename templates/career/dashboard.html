@@ -26,6 +26,16 @@
   </ul>
 </div>
 {% endif %}
+{% if followups %}
+<div class="card mb-3 border-warning">
+  <div class="card-header"><i class="fa-solid fa-clock fa-fw me-1"></i>Follow-ups due</div>
+  <ul class="list-group list-group-flush">
+    {% for f in followups %}
+    <li class="list-group-item"><a href="/career/applications/{{ f.pkid }}">{{ f.title }}</a>{% if f.company %}, {{ f.company }}{% endif %} <span class="text-muted small">due {{ f.next_followup_at.strftime('%Y-%m-%d') }}</span></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
 {% for kind, state in documents %}
 <div class="card mb-3">
   <div class="card-body">

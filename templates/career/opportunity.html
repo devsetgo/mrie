@@ -29,6 +29,20 @@
 </div>
 
 <div class="card mb-4">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span>Applications</span>
+    <a class="btn btn-primary btn-sm" href="/career/applications/new?opportunity={{ o.pkid }}"><i class="fa-solid fa-paper-plane fa-fw me-1"></i>Record application</a>
+  </div>
+  <div class="card-body">
+    {% if applications %}
+    <ul class="mb-0">{% for a in applications %}<li><a href="/career/applications/{{ a.pkid }}">{{ stages.get(a.stage, a.stage) }}</a>{% if a.submitted_at %}, applied {{ a.submitted_at.strftime('%Y-%m-%d') }}{% endif %}{% if a.resume_label %} with “{{ a.resume_label }}”{% endif %}</li>{% endfor %}</ul>
+    {% else %}
+    <p class="mb-0 text-muted small">Not applied. Apply on the employer's site, then record it here.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card mb-4">
   <div class="card-header">Your decision: <strong>{{ review_labels.get(o.review_state, o.review_state) }}</strong></div>
   <div class="card-body">
     <div class="d-flex flex-wrap gap-2 mb-2">

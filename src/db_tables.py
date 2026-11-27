@@ -812,3 +812,38 @@ class CareerNotificationOutbox(schema_base, async_db.Base):
     dedupe_key = Column(String(64), nullable=False)
     state = Column(String(20), nullable=False, default="pending", index=True)
     delivered_at = Column(DateTime, nullable=True)  # in_app: when marked read
+
+
+class CareerApplications(schema_base, async_db.Base):
+    """
+    A record of an application the user made themselves, outside MRIE
+    (AC-37: nothing is ever submitted from here). It keeps the exact résumé
+    version sent. Stage history is in CareerEvents (application_id).
+    revision guards against two tabs changing the stage at once.
+    """
+
+    __tablename__ = "career_applications"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "opportunity_id", "attempt_no", name="uq_career_application"
+        ),
+        {"comment": "Career job applications the user recorded"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    opportunity_id = Column(
+        String, ForeignKey("career_opportunities.pkid"), nullable=False, index=True
+    )
+    # 1 normally; a second application to the same job is a deliberate,
+    # explained new attempt (spec 6.2).
+    attempt_no = Column(Integer, nullable=False, default=1)
+    resume_id = Column(String, ForeignKey("career_resumes.pkid"), nullable=True)
+    submitted_at = Column(DateTime, nullable=True)  # None while a draft
+    stage = Column(String(30), nullable=False, index=True)
+    channel = Column(String(20), nullable=False)
+    encrypted_confirmation = Column(LargeBinary, nullable=True)
+    encrypted_notes = Column(LargeBinary, nullable=True)
+    next_followup_at = Column(DateTime, nullable=True, index=True)
+    closed_at = Column(DateTime, nullable=True)
+    revision = Column(Integer, nullable=False, default=1)
+    key_version = Column(Integer, nullable=False, default=1)

@@ -31,13 +31,14 @@ from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from loguru import logger
-from sqlalchemy import Select, and_, case, func
+from sqlalchemy import Select, and_, case, exists, func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from ...db_init import async_db
 from ...db_tables import (
+    CareerApplications,
     CareerAssessments,
     CareerCompanies,
     CareerJobSnapshots,
@@ -626,6 +627,7 @@ class ListRow:
     priority: str | None
     fit: int | None
     coverage: int | None
+    applied: bool  # derived from applications, never stored (spec 6.4)
 
 
 @dataclass(frozen=True)
@@ -669,6 +671,13 @@ async def list_page(user_id: str, filters: ListFilters) -> ListPage:
             a.priority,
             a.candidate_fit,
             a.fit_coverage,
+            exists()
+            .where(
+                CareerApplications.user_id == user_id,
+                CareerApplications.opportunity_id == CareerOpportunities.pkid,
+                CareerApplications.submitted_at.is_not(None),
+            )
+            .label("applied"),
         )
         .outerjoin(
             CareerCompanies,

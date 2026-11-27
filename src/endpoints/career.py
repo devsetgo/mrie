@@ -23,13 +23,13 @@ Author:
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any, Literal, Self
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from loguru import logger
-from pydantic import model_validator
+from pydantic import create_model, model_validator
 from pydantic_schemaforms import (
     Field,
     FormModel,
@@ -38,6 +38,7 @@ from pydantic_schemaforms import (
 )
 
 from ..functions.career import (
+    application_service,
     opportunity_service,
     policy_forms,
     profile_forms,
@@ -200,6 +201,9 @@ async def career_dashboard(
                 career_user.user_id, limit=5
             ),
             "alerts": await review_service.unread_alerts(career_user.user_id),
+            "followups": await application_service.followups_due(
+                career_user.user_id, datetime.now() + timedelta(days=1)
+            ),
             "csrf_token": issue_csrf_token(request),
             "resumes": [
                 r
@@ -826,6 +830,10 @@ async def opportunity_detail(
         history=await review_service.review_history(
             career_user.user_id, opportunity_id
         ),
+        applications=await application_service.for_opportunity(
+            career_user.user_id, opportunity_id
+        ),
+        stages=application_service.STAGES,
     )
 
 
@@ -862,6 +870,8 @@ async def opportunity_add_description(
             dimension_labels={},
             review_labels=review_service.STATE_LABELS,
             history=[],
+            applications=[],
+            stages=application_service.STAGES,
         )
     data = result.data
     text = (data.get("description") or "").strip()
@@ -963,3 +973,323 @@ async def alerts_read(
         alert_id if isinstance(alert_id, str) and alert_id else None,
     )
     return _see_other("/career")
+
+
+# --- applications --------------------------------------------------------------
+
+APPLICATIONS_URL = "/career/applications"
+APPLICATION_MESSAGES = {
+    "recorded": ("success", "Application recorded."),
+    "s_done": ("success", "Stage updated."),
+    "s_unchanged": ("info", "It was already at that stage."),
+    "s_stale": ("warning", "It changed in another tab. Check the stage and try again."),
+    "event": ("success", "Added to the timeline."),
+}
+FOLLOW_UP_DAYS = 7
+
+
+def _midnight(value: date | None) -> datetime | None:
+    return None if value is None else datetime.combine(value, datetime.min.time())
+
+
+class ApplicationFormBase(FormModel):
+    """The fixed fields; build_application_form adds the résumé choice."""
+
+    submitted_on: date | None = Field(
+        default_factory=date.today,
+        title="Date you applied",
+        ui_help_text="Leave empty if you haven't submitted it yet.",
+    )
+    channel: Literal["direct", "referral", "recruiter", "other"] = Field(
+        "direct", title="How"
+    )
+    confirmation: str | None = Field(
+        None, title="Confirmation or reference (optional)", max_length=200
+    )
+    follow_up_on: date | None = Field(
+        default_factory=lambda: date.today() + timedelta(days=FOLLOW_UP_DAYS),
+        title="Follow up on",
+        ui_help_text="A reminder for you. Nothing is sent to anyone.",
+    )
+    notes: str | None = Field(
+        None, title="Notes (optional)", max_length=2000, ui_element="textarea"
+    )
+    another_attempt: bool = Field(
+        False,
+        title="This is a new, separate application to a job I already applied to",
+    )
+    attempt_reason: str | None = Field(
+        None, title="Why a new application", max_length=500
+    )
+
+    @model_validator(mode="after")
+    def reason_for_another(self) -> Self:
+        if self.another_attempt and not (self.attempt_reason or "").strip():
+            raise ValueError("Say why this is a new application.")
+        return self
+
+
+def build_application_form(resumes: list[tuple[str, str, bool]]) -> type[FormModel]:
+    """
+    The form with this user's approved résumés as choices (the library's
+    runtime-fields recipe). The route still checks the chosen one is the
+    user's and approved: a browser can post any value.
+    """
+    choices = [{"value": pkid, "label": label} for pkid, label, _ in resumes]
+    choices.append({"value": "", "label": "No résumé recorded"})
+    default = next((pkid for pkid, _, is_default in resumes if is_default), "")
+    return create_model(
+        "ApplicationForm",
+        __base__=ApplicationFormBase,
+        resume_id=(
+            str,
+            Field(
+                default,
+                title="Résumé you sent",
+                ui_element="select",
+                ui_options={"choices": choices},
+                max_length=36,
+            ),
+        ),
+    )
+
+
+class ApplicationEventForm(FormModel):
+    kind: Literal["interview", "call", "follow_up", "note"] = Field(
+        "interview", title="What happened"
+    )
+    event_on: date = Field(default_factory=date.today, title="When")
+    with_whom: str | None = Field(None, title="With (optional)", max_length=200)
+    summary: str | None = Field(
+        None, title="Notes", max_length=2000, ui_element="textarea"
+    )
+    next_follow_up: date | None = Field(None, title="Next follow-up (optional)")
+    clear_follow_up: bool = Field(False, title="No more follow-up needed")
+
+
+def _application_page(request: Request, template: str, **context):
+    return templates.TemplateResponse(
+        request=request,
+        name=f"career/{template}",
+        context={
+            "stages": application_service.STAGES,
+            "channels": application_service.CHANNELS,
+            "event_kinds": application_service.EVENT_KINDS,
+            "closed_stages": application_service.CLOSED_STAGES,
+            **context,
+        },
+    )
+
+
+@router.get("/applications", response_class=HTMLResponse)
+async def applications_list(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    return _application_page(
+        request,
+        "applications.html",
+        applications=await application_service.list_applications(career_user.user_id),
+    )
+
+
+async def _owned_opportunity(user_id: str, opportunity_id: str | None):
+    detail = (
+        await opportunity_service.get_opportunity(user_id, opportunity_id)
+        if opportunity_id
+        else None
+    )
+    if detail is None:
+        raise HTTPException(status_code=404)
+    return detail
+
+
+@router.get("/applications/new", response_class=HTMLResponse)
+async def application_new(
+    request: Request,
+    opportunity: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    detail = await _owned_opportunity(career_user.user_id, opportunity)
+    resumes = await application_service.approved_resumes(career_user.user_id)
+    form = build_application_form(resumes)
+    form_html = await render_form_html_async(
+        form,
+        **form_options(
+            request, f"{APPLICATIONS_URL}/new?opportunity={detail.row.pkid}"
+        ),
+    )
+    return _application_page(
+        request,
+        "application_new.html",
+        detail=detail,
+        form_html=form_html,
+        has_resumes=bool(resumes),
+        existing=await application_service.for_opportunity(
+            career_user.user_id, detail.row.pkid
+        ),
+    )
+
+
+@router.post(
+    "/applications/new",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_csrf)],
+)
+async def application_create(
+    request: Request,
+    opportunity: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    detail = await _owned_opportunity(career_user.user_id, opportunity)
+    resumes = await application_service.approved_resumes(career_user.user_id)
+    form = build_application_form(resumes)
+    options = form_options(
+        request, f"{APPLICATIONS_URL}/new?opportunity={detail.row.pkid}"
+    )
+    result = form.validate(await request.form(), **options)
+
+    async def again(form_html):
+        return _application_page(
+            request,
+            "application_new.html",
+            detail=detail,
+            form_html=form_html,
+            has_resumes=bool(resumes),
+            existing=await application_service.for_opportunity(
+                career_user.user_id, detail.row.pkid
+            ),
+        )
+
+    if not result.is_valid:
+        return await again(await result.render_with_errors_async())
+    data = result.data
+    outcome, application_id = await application_service.record_application(
+        career_user.user_id,
+        detail.row.pkid,
+        application_service.NewApplication(
+            resume_id=data.get("resume_id") or None,
+            submitted_at=_midnight(data.get("submitted_on")),
+            channel=data["channel"],
+            confirmation=data.get("confirmation"),
+            notes=data.get("notes"),
+            next_followup_at=_midnight(data.get("follow_up_on")),
+            another_attempt=bool(data.get("another_attempt")),
+            attempt_reason=data.get("attempt_reason"),
+        ),
+    )
+    messages = {
+        application_service.RecordResult.RESUME_NOT_APPROVED: (
+            "resume_id",
+            "Choose one of your approved résumés.",
+        ),
+        application_service.RecordResult.ALREADY_APPLIED: (
+            "another_attempt",
+            "You already recorded an application to this job. Tick this box only "
+            "for a genuinely new application.",
+        ),
+        application_service.RecordResult.REASON_REQUIRED: (
+            "attempt_reason",
+            "Say why this is a new application.",
+        ),
+    }
+    if outcome in messages:
+        field, text = messages[outcome]
+        form_html = await render_form_html_async(
+            form, form_data=data, errors={field: text}, **options
+        )
+        return await again(form_html)
+    return _see_other(f"{APPLICATIONS_URL}/{application_id}?msg=recorded")
+
+
+@router.get("/applications/{application_id}", response_class=HTMLResponse)
+async def application_detail(
+    request: Request,
+    application_id: str,
+    msg: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    detail = await application_service.get_application(
+        career_user.user_id, application_id
+    )
+    if detail is None:
+        raise HTTPException(status_code=404)
+    event_html = await render_form_html_async(
+        ApplicationEventForm,
+        **form_options(request, f"{APPLICATIONS_URL}/{application_id}/events"),
+    )
+    return _application_page(
+        request,
+        "application.html",
+        app=detail,
+        event_html=event_html,
+        message=APPLICATION_MESSAGES.get(msg or ""),
+        csrf_token=issue_csrf_token(request),
+    )
+
+
+@router.post(
+    "/applications/{application_id}/stage", dependencies=[Depends(require_csrf)]
+)
+async def application_stage(
+    request: Request,
+    application_id: str,
+    career_user: ModuleUser = Depends(require_career),
+):
+    form = await request.form()
+    stage, note, revision = form.get("stage"), form.get("note"), form.get("revision")
+    try:
+        expected = int(revision) if isinstance(revision, str) else -1
+    except ValueError:
+        expected = -1
+    result = await application_service.set_stage(
+        career_user.user_id,
+        application_id,
+        stage if isinstance(stage, str) else "",
+        expected,
+        note if isinstance(note, str) else None,
+    )
+    if result is application_service.StageResult.NOT_FOUND:
+        raise HTTPException(status_code=404)
+    if result is application_service.StageResult.BAD_STAGE:
+        raise HTTPException(status_code=400, detail="Unknown stage.")
+    return _see_other(f"{APPLICATIONS_URL}/{application_id}?msg=s_{result.value}")
+
+
+@router.post(
+    "/applications/{application_id}/events",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_csrf)],
+)
+async def application_event(
+    request: Request,
+    application_id: str,
+    career_user: ModuleUser = Depends(require_career),
+):
+    detail = await application_service.get_application(
+        career_user.user_id, application_id
+    )
+    if detail is None:
+        raise HTTPException(status_code=404)
+    options = form_options(request, f"{APPLICATIONS_URL}/{application_id}/events")
+    result = ApplicationEventForm.validate(await request.form(), **options)
+    if not result.is_valid:
+        return _application_page(
+            request,
+            "application.html",
+            app=detail,
+            event_html=await result.render_with_errors_async(),
+            message=None,
+            csrf_token=issue_csrf_token(request),
+        )
+    data = result.data
+    await application_service.add_event(
+        career_user.user_id,
+        application_id,
+        data["kind"],
+        _midnight(data["event_on"]),
+        data.get("summary"),
+        with_whom=data.get("with_whom"),
+        next_followup_at=_midnight(data.get("next_follow_up")),
+        clear_followup=bool(data.get("clear_follow_up")),
+    )
+    return _see_other(f"{APPLICATIONS_URL}/{application_id}?msg=event")

@@ -206,7 +206,10 @@ async def unread_alerts(user_id: str, limit: int = 20) -> list[Alert]:
                 )
                 .join(
                     CareerOpportunities,
-                    (CareerOpportunities.pkid == CareerNotificationOutbox.opportunity_id)
+                    (
+                        CareerOpportunities.pkid
+                        == CareerNotificationOutbox.opportunity_id
+                    )
                     & (CareerOpportunities.user_id == user_id),
                 )
                 .where(

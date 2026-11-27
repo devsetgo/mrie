@@ -1,0 +1,12 @@
+{% extends "base_app.html" %}
+{% set o = detail.row %}
+{% block page_title %}Record application{% endblock %}
+{% block page_head_title %}Record application: {{ o.title }}{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/opportunities/{{ o.pkid }}">{{ o.title }}</a> / Record application{% endblock %}
+{% block body %}
+<p class="text-muted">Record an application you made yourself{% if o.company %} to {{ o.company }}{% endif %}. MRIE doesn't apply or contact anyone.</p>
+{% if not has_resumes %}<div class="alert alert-warning">You have no approved résumé yet. <a href="/career/resumes">Approve one</a> so the application records exactly what you sent.</div>{% endif %}
+{% if existing %}<div class="alert alert-info">You already recorded {{ existing | length }} application{{ 's' if existing | length > 1 }} to this job. A new one is only for a genuinely separate application.</div>{% endif %}
+{# Library output: it escapes every value it renders. #}
+<div class="card"><div class="card-body">{{ form_html | safe }}</div></div>
+{% endblock %}

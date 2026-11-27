@@ -83,7 +83,7 @@ passkey login with CSP enforced locally.
 | **E2b** Qualification ✓ (sections 15–16) | `career_work_items`, `career_assessments`. Output Pydantic schema (strict, `extra='forbid'`), prompt v1 in repo, `responses.parse` behind `CAREER_AI_ENABLED`. Evidence-ID validation, deterministic eligibility, fit/coverage formula, priority tiers. Best-effort immediate run after commit; work item stays pending if it fails. **`career_usage_ledger`, `career_accounts` and the `reserve()` spend gate (section 10)**: no paid call without a ledger row. All tests mock the client | 1 | FR-05; AC-15–20, 38, 39 |
 | **E2c** Profile AI import | Optional structured extraction of a résumé into a draft (facts tagged `imported`) | none | FR-02; AC-05 |
 | **E3a** Review + dashboard ✓ (section 17) | Opportunity list/filters/fragment pagination, detail page with evidence, shortlist/dismiss/reopen with reason, career outbox rows shown on dashboard | 1 (outbox) | FR-06; AC-12, 40 |
-| **E3b** Applications | `career_applications`, `career_events`. Record application (exact résumé version), stage transitions with events, follow-up dates | 1 | FR-07; AC-26, 37 |
+| **E3b** Applications ✓ (section 18) | `career_applications`, `career_events`. Record application (exact résumé version), stage transitions with events, follow-up dates | 1 | FR-07; AC-26, 37 |
 | **E3c** Export + release A | JSON export (in memory, authenticated, no-store). Docs (`CLAUDE.md` career section, `PROJECT_STATUS.md`). File-DB upgrade test on a copy | none | FR-16 core; AC-33, 35, 36 |
 
 ### Release B (automation), planned after A is in use
@@ -408,3 +408,25 @@ opportunity page.
   none while it's dismissed. The dashboard lists unread ones, with Mark read and Mark all read.
   External delivery, digests and quiet hours are E7.
 - **Not yet**: merge/unmerge, availability (open/closed) tracking (needs E6 feeds), salary display.
+
+## 18. E3b as built (2026-11-27)
+
+- **Table** `career_applications`: opportunity, `attempt_no` (`unique(user_id, opportunity_id,
+  attempt_no)`), the exact résumé sent, `submitted_at` (None = not submitted yet), stage, channel,
+  confirmation and notes encrypted, `next_followup_at`, `closed_at`, and `revision`. Migration
+  `c39dd8c032a6`.
+- **Recording**: from a job's page ("Record application"). The résumé picker lists the user's
+  approved, unretired résumés with the default preselected; the form class is built per request
+  (the library's runtime-fields recipe), and the server re-checks the choice is the user's own and
+  approved. One application per job; a second needs "a new, separate application" plus a
+  reason. The follow-up date defaults to 7 days. Nothing is submitted or sent (AC-37).
+- **Stages**: draft, submitted, recruiter screen, interviewing, offer, accepted, declined,
+  rejected, withdrawn, no response. Any move is allowed (nonlinear hiring, corrections), each an
+  event with an optional note, in one transaction with the change (AC-26). The `revision` check
+  stops a stale tab overwriting a newer stage. A closed stage sets `closed_at`; moving out clears
+  it. Dismissing the job or a vacancy closing never changes an application.
+- **Timeline**: interviews, calls, follow-ups and notes, encrypted in `career_events` with
+  `application_id`; an entry can set or clear the next follow-up.
+- **Derived "applied"** on the opportunities list: there is a submitted application, never a
+  stored flag (spec 6.4). The dashboard lists follow-ups due by tomorrow.
+- **Not yet**: contacts (`career_contacts`), calendar export, offer comparison (P2).
