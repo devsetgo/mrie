@@ -13,9 +13,8 @@ Author:
     MIT Licensed
 """
 
-from pydantic import ValidationError
-
 import yaml
+from pydantic import ValidationError
 
 MAX_IMPORT_CHARS = 256 * 1024
 SUPPORTED_SCHEMA = "draft-1.0"

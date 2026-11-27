@@ -267,8 +267,6 @@ class VersionedStore(Generic[Doc]):
                 # Two approvals raced for the same version_no. The other one
                 # won; this user's draft is already that version or has moved on.
                 await session.rollback()
-                logger.warning(
-                    f"{table.__tablename__} approval lost a version_no race"
-                )
+                logger.warning(f"{table.__tablename__} approval lost a version_no race")
                 return ApproveOutcome.STALE, None
             return ApproveOutcome.APPROVED, next_no

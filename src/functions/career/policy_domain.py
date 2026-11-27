@@ -161,7 +161,9 @@ def policy_from_form(data: dict[str, Any]) -> SearchPolicyV1:
             target_total_minor=_minor(comp.get("target_total")),
             floor_is_hard=bool(comp.get("floor_is_hard")),
         ),
-        fit_weights=FitWeights(**{k: scoring[k] for k in FIT_DIMENSIONS if k in scoring}),
+        fit_weights=FitWeights(
+            **{k: scoring[k] for k in FIT_DIMENSIONS if k in scoring}
+        ),
         thresholds=Thresholds(
             **{
                 k: scoring[k]

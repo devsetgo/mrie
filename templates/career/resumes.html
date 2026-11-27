@@ -1,0 +1,40 @@
+{% extends "base_app.html" %}
+{% block page_title %}Résumés{% endblock %}
+{% block page_head_title %}Résumés{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / Résumés{% endblock %}
+{% block body %}
+{% if message %}
+<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-header">Your résumés</div>
+  {% if resumes %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr><th scope="col">Version</th><th scope="col">Status</th><th scope="col">Type</th><th scope="col">Added (UTC)</th></tr>
+      </thead>
+      <tbody>
+        {% for r in resumes %}
+        <tr{% if r.retired_at %} class="text-muted"{% endif %}>
+          <td><a href="/career/resumes/{{ r.pkid }}">{{ r.version_label }}</a>{% if r.text_truncated %} <span class="badge bg-warning text-dark">partial text</span>{% endif %}</td>
+          <td>{{ r.status }}</td>
+          <td>{{ 'pasted text' if not r.has_file else r.mime_type.split(';')[0] }}</td>
+          <td>{{ r.uploaded_at.strftime('%Y-%m-%d') if r.uploaded_at else '' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body"><p class="mb-0">No résumés yet. Add one below; nothing is used until you approve it.</p></div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="card-header">Add a résumé version</div>
+  {# Library output: it escapes every value it renders. #}
+  <div class="card-body">{{ form_html | safe }}</div>
+</div>
+{% endblock %}

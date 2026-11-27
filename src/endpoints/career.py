@@ -23,14 +23,20 @@ Author:
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from loguru import logger
-from pydantic_schemaforms import Field, FormModel, render_form_html_async
+from pydantic import model_validator
+from pydantic_schemaforms import (
+    Field,
+    FormModel,
+    UploadedFile,
+    render_form_html_async,
+)
 
-from ..functions.career import policy_forms, profile_forms
+from ..functions.career import policy_forms, profile_forms, resume_service
 from ..functions.career.forms import form_options
 from ..functions.career.policy_domain import policy_from_form, policy_to_form
 from ..functions.career.policy_import import import_policy
@@ -42,10 +48,20 @@ from ..functions.career.profile_domain import (
 )
 from ..functions.career.profile_import import import_profile
 from ..functions.career.profile_service import profile_store
+from ..functions.career.resume_files import ACCEPT as RESUME_ACCEPT
+from ..functions.career.resume_files import (
+    MAX_PASTED_CHARS,
+    MAX_REQUEST_BYTES,
+    MAX_RESUME_BYTES,
+    check_pasted,
+    check_upload,
+)
+from ..functions.career.resume_service import ResumeAction
 from ..functions.career.seed_import import MAX_IMPORT_CHARS, SeedImportError
 from ..functions.career.versioned_store import DocumentState, VersionedStore
 from ..functions.csrf import issue_csrf_token, require_csrf
 from ..functions.module_access import ModuleUser, require_module
+from ..functions.resume_text import ResumeReadError
 from ..resources import templates
 from ..settings import settings
 
@@ -160,6 +176,11 @@ async def career_dashboard(
             "ai_enabled": settings.career_ai_enabled,
             "search_enabled": settings.career_search_enabled,
             "documents": documents,
+            "resumes": [
+                r
+                for r in await resume_service.list_resumes(career_user.user_id)
+                if r.approved_at and not r.retired_at
+            ],
         },
     )
 
@@ -345,3 +366,203 @@ def _add_document_routes(kind: DocumentKind) -> None:
 
 for _kind in (PROFILE, POLICY):
     _add_document_routes(_kind)
+
+
+# --- résumé library ----------------------------------------------------------
+
+RESUMES_URL = "/career/resumes"
+RESUME_MESSAGES = {
+    "added": ("success", "Added. Check the extracted text, then approve it."),
+    "approved": ("success", "Approved."),
+    "default": ("success", "This is now your default résumé."),
+    "retired": ("info", "Retired. It stays on record for past applications."),
+    "deleted": ("info", "Deleted."),
+    "not_allowed": (
+        "warning",
+        "That can't be done to this résumé in its current state.",
+    ),
+}
+
+
+class ResumeUploadForm(FormModel):
+    version_label: str = Field(
+        title="Version label",
+        min_length=1,
+        max_length=100,
+        examples=["General 2026"],
+        ui_help_text="How you'll recognise this version when recording an application.",
+    )
+    resume_file: UploadedFile | None = Field(
+        None,
+        title="File (PDF, DOCX or text, up to 5 MB)",
+        ui_max_size=MAX_RESUME_BYTES,
+        ui_options={"accept": RESUME_ACCEPT},
+    )
+    pasted_text: str | None = Field(
+        None,
+        title="Or paste the text",
+        max_length=MAX_PASTED_CHARS,
+        ui_element="textarea",
+        ui_options={"rows": 8},
+    )
+
+    @model_validator(mode="after")
+    def file_or_text(self) -> Self:
+        has_text = bool(self.pasted_text and self.pasted_text.strip())
+        if (self.resume_file is None) == (not has_text):
+            raise ValueError("Upload a file or paste the text (one of them).")
+        return self
+
+
+def _resume_page(request: Request, template: str, **context):
+    return templates.TemplateResponse(
+        request=request, name=f"career/{template}", context=context
+    )
+
+
+async def _resumes_page(request: Request, user_id: str, form_html: str, msg=None):
+    return _resume_page(
+        request,
+        "resumes.html",
+        resumes=await resume_service.list_resumes(user_id),
+        form_html=form_html,
+        message=RESUME_MESSAGES.get(msg or ""),
+    )
+
+
+@router.get("/resumes", response_class=HTMLResponse)
+async def resumes_list(
+    request: Request,
+    msg: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    form_html = await render_form_html_async(
+        ResumeUploadForm, **form_options(request, RESUMES_URL)
+    )
+    return await _resumes_page(request, career_user.user_id, form_html, msg)
+
+
+def _refuse_oversized(request: Request) -> None:
+    # Checked before request.form(), which would otherwise read (and spool
+    # to a temp file) the whole body first. A missing or bogus header falls
+    # through to the size check on the parsed file.
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
+        raise HTTPException(status_code=413, detail="That file is over 5 MB.")
+
+
+@router.post(
+    "/resumes",
+    response_class=HTMLResponse,
+    dependencies=[Depends(_refuse_oversized), Depends(require_csrf)],
+)
+async def resumes_upload(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    options = form_options(request, RESUMES_URL)
+    form = await request.form()
+    result = ResumeUploadForm.validate(form, **options)
+    if not result.is_valid:
+        form_html = await result.render_with_errors_async()
+        return await _resumes_page(request, career_user.user_id, form_html)
+
+    label = result.data["version_label"].strip()
+    upload = result.data.get("resume_file")
+    error = None
+    try:
+        if upload is not None:
+            checked = check_upload(upload.filename, upload.read())
+        else:
+            checked = check_pasted(result.data["pasted_text"], label)
+    except ResumeReadError as exc:
+        error = str(exc)
+    else:
+        duplicate = await resume_service.find_duplicate(
+            career_user.user_id, checked.sha256
+        )
+        if duplicate is not None:
+            error = f"This exact résumé is already in your library as “{duplicate}”."
+    if error:
+        form_html = await render_form_html_async(
+            ResumeUploadForm,
+            form_data={
+                "version_label": label,
+                "pasted_text": result.data.get("pasted_text"),
+            },
+            errors={"resume_file" if upload is not None else "pasted_text": error},
+            **options,
+        )
+        return await _resumes_page(request, career_user.user_id, form_html)
+
+    pkid = await resume_service.add_resume(career_user.user_id, label, checked)
+    return _see_other(f"{RESUMES_URL}/{pkid}?msg=added")
+
+
+async def _owned_resume(career_user: ModuleUser, resume_id: str):
+    resume = await resume_service.get_resume(career_user.user_id, resume_id)
+    if resume is None:
+        raise HTTPException(status_code=404)
+    return resume
+
+
+@router.get("/resumes/{resume_id}", response_class=HTMLResponse)
+async def resume_detail(
+    request: Request,
+    resume_id: str,
+    msg: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    resume = await _owned_resume(career_user, resume_id)
+    return _resume_page(
+        request,
+        "resume.html",
+        resume=resume,
+        message=RESUME_MESSAGES.get(msg or ""),
+        csrf_token=issue_csrf_token(request),
+    )
+
+
+@router.get("/resumes/{resume_id}/download")
+async def resume_download(
+    resume_id: str, career_user: ModuleUser = Depends(require_career)
+):
+    found = await resume_service.get_download(career_user.user_id, resume_id)
+    if found is None:
+        raise HTTPException(status_code=404)
+    data, filename, mime_type = found
+    return Response(
+        content=data,
+        media_type=mime_type,
+        headers={
+            # safe_filename is generated ASCII ([A-Za-z0-9._-]), so it needs
+            # no quoting beyond the plain form.
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+_RESUME_ACTIONS = {
+    "approve": (resume_service.approve, "approved"),
+    "default": (resume_service.set_default, "default"),
+    "retire": (resume_service.retire, "retired"),
+    "delete": (resume_service.delete_unapproved, "deleted"),
+}
+
+
+@router.post("/resumes/{resume_id}/{action}", dependencies=[Depends(require_csrf)])
+async def resume_action(
+    resume_id: str, action: str, career_user: ModuleUser = Depends(require_career)
+):
+    if action not in _RESUME_ACTIONS:
+        raise HTTPException(status_code=404)
+    run, done_msg = _RESUME_ACTIONS[action]
+    outcome = await run(career_user.user_id, resume_id)
+    if outcome is ResumeAction.NOT_FOUND:
+        raise HTTPException(status_code=404)
+    if outcome is ResumeAction.NOT_ALLOWED:
+        return _see_other(f"{RESUMES_URL}/{resume_id}?msg=not_allowed")
+    if action == "delete":
+        return _see_other(f"{RESUMES_URL}?msg=deleted")
+    return _see_other(f"{RESUMES_URL}/{resume_id}?msg={done_msg}")

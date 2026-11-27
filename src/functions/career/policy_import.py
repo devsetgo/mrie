@@ -102,7 +102,9 @@ def _form_data(policy: dict) -> dict[str, Any]:
     return {
         "location": {
             "home_base": text_or_none(policy.get("home_base")),
-            "work_modes": [m for m in policy.get("work_modes") or [] if isinstance(m, str)]
+            "work_modes": [
+                m for m in policy.get("work_modes") or [] if isinstance(m, str)
+            ]
             or ["onsite", "hybrid", "remote"],
             "remote_anywhere": geography.get("remote_us_nationwide") is True,
             "relocation_acceptable": policy.get("relocation_acceptable") is True,

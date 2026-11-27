@@ -169,6 +169,10 @@ kind.
   "versioned documents" (draft → approved immutable versions): one
   `DocumentKind` each in `career.py`, sharing the routes, the templates
   (`career/document*.html`) and `functions/career/versioned_store.py`.
+  Résumés (`functions/career/resume_service.py`) are stored whole in the
+  DB, encrypted (`encrypt.encrypt_bytes`); their type comes from the file's
+  signature (`resume_text.read_resume`), never the browser, and a résumé's
+  content never changes after upload.
 
 All of `notes.py`/`web_links.py`/the write endpoints in `about.py` require
 `Depends(check_login)`
@@ -180,7 +184,8 @@ agnostic to how the session was populated.
 - `src/db_tables.py` — SQLAlchemy models (`Users`, `Notes`, `NoteMetrics`,
   `WebLinks`, `Categories`, `Notifications`, `WebAuthnCredentials`,
   `AboutPage`, `AboutImages`, and the career tables `CareerProfiles`,
-  `CareerProfileVersions`, `CareerPolicies`, `CareerPolicyVersions`). Notes'
+  `CareerProfileVersions`, `CareerPolicies`, `CareerPolicyVersions`,
+  `CareerResumes`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`
@@ -341,3 +346,31 @@ Vendored libraries go through it too
 - **In-memory SQLite resets on every restart**, including `--reload`
   restarts triggered by file edits — don't be surprised by having to
   re-register a passkey mid-session locally.
+
+## Task routing (Claude Code)
+
+Decide where work runs before starting it. Anything in the main session is
+re-sent on every later turn; a sub-agent's tokens are paid once and only its
+summary comes back.
+
+- **Inline (main session)**, the default: debugging or investigation that
+  needs reasoning as you go, design still open, changes coupled to context
+  already loaded, small targeted edits.
+- **Fresh sub-agent on a cheaper model** (`sonnet`; `haiku` for purely
+  mechanical edits): output you won't need again or work that splits into
+  independent pieces. Log/CI triage, test runs, broad searches, bulk or
+  repetitive edits, scaffolding (including test files once the behaviour is
+  decided), migrations from a written spec, independent review passes, and
+  reading long library docs for a specific answer.
+- **Fork** (inherits the conversation, same model): a side task that needs
+  the context so far but whose tool output shouldn't stay in it.
+
+When delegating, decide the approach first and write a spec the sub-agent
+can follow without design decisions: exact files, what to change, a pattern
+to copy (e.g. `tests/test_career_policy.py` for career route tests),
+constraints (synthetic data only, `tests/helpers.py` for second users), and
+how to verify. Review the diff and run `make test` yourself before reporting
+done. If unsure, do it inline.
+
+Career module slices (`docs/career/E0_ASSESSMENT.md` section 4) are committed
+one per slice as soon as `make test` passes. Never push without asking.

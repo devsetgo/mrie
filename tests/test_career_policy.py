@@ -133,7 +133,9 @@ def test_hard_lower_priority_becomes_excluded():
 
 
 def test_seed_weights_must_total_100():
-    text = SEED.replace("leadership: 25\n    technology: 25", "leadership: 15\n    technology: 25")
+    text = SEED.replace(
+        "leadership: 25\n    technology: 25", "leadership: 15\n    technology: 25"
+    )
     with pytest.raises(PolicyImportError, match="add up to 100"):
         import_policy(text)
 
@@ -183,11 +185,17 @@ def _admin_id(client):
 
 
 def test_policy_import_then_approve(logged_in_client, career_on):
-    assert "No approved search policy yet" in logged_in_client.get("/career/policy").text
-    assert _import(logged_in_client).headers["location"] == "/career/policy?msg=imported"
+    assert (
+        "No approved search policy yet" in logged_in_client.get("/career/policy").text
+    )
+    assert (
+        _import(logged_in_client).headers["location"] == "/career/policy?msg=imported"
+    )
     page = logged_in_client.get("/career/policy").text
     assert "Upper Midwest" in page
-    assert _approve(logged_in_client).headers["location"] == "/career/policy?msg=approved"
+    assert (
+        _approve(logged_in_client).headers["location"] == "/career/policy?msg=approved"
+    )
     page = logged_in_client.get("/career/policy").text
     assert "Approved search policy</strong>, version 1" in page
 
@@ -242,7 +250,10 @@ def test_policy_wizard_with_defaults_saves_a_draft(logged_in_client, career_on):
     for number in range(5):
         response = logged_in_client.post(
             "/career/policy/edit",
-            data={"csrf_token": CSRF_RE.search(html).group(1), "_sf_wizard_step": str(number)},
+            data={
+                "csrf_token": CSRF_RE.search(html).group(1),
+                "_sf_wizard_step": str(number),
+            },
             follow_redirects=False,
         )
         assert response.status_code == 200, number

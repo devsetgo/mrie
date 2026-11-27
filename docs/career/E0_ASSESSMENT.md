@@ -78,7 +78,7 @@ passkey login with CSP enforced locally.
 | **E1a** Foundation | Settings (`CAREER_ENABLED`, `CAREER_AI_ENABLED`, `CAREER_SEARCH_ENABLED`, all default False; added to `.env.sample` + `deploy/.env.pre-prd`). `src/endpoints/career.py` router with `Depends(check_login)` mounted only when enabled (404 otherwise). `csrf.py`. SchemaForms adapter (nonce, markers, CSRF). Sidebar section in `base_app.html` behind the flag. Plausible skipped on `/career`. Empty dashboard | none | FR-01; AC-01, 02, 04, 07 (adapter), 31 |
 | **E1b** Profile ✓ (section 11) | `career_profiles` + `career_profile_versions`. Profile `FormModel` (employment → repeating facts, education, leadership/finance nullable, work authorization statement). Draft saved encrypted server-side (`save_steps` wizard). Approve → immutable version with content hash. Paste-text import into a draft (no AI yet) | 1 | FR-02; AC-05 (manual part), 07, 32 |
 | **E1c** Search policy ✓ (section 12) | `career_policies` + versions. Policy form (regions/tiers, work modes, compensation floor nullable, weights validated to 100, exclusions, degree policy). Approve → version | 1 | FR-02 (policy half); AC-18 (weight validation) |
-| **E1d** Résumé library | `career_resumes`. `encrypt_bytes`. Upload (PDF/DOCX/paste, 5 MB, type sniffing), extract text with truncation flag, approve/default, private download (`attachment`, `no-store`, safe filename) | 1 | FR-03; AC-06, 32 |
+| **E1d** Résumé library ✓ (section 13) | `career_resumes`. `encrypt_bytes`. Upload (PDF/DOCX/paste, 5 MB, type sniffing), extract text with truncation flag, approve/default, private download (`attachment`, `no-store`, safe filename) | 1 | FR-03; AC-06, 32 |
 | **E2a** Opportunity import | `career_companies`, `career_opportunities`, `career_opportunity_sources`, `career_job_snapshots`. Manual paste/URL import via `page_fetch` (guarded). Normalization, paragraph evidence IDs, URL canonicalization, identity precedence (a)–(c) with upsert. Incomplete state on fetch failure | 1 | FR-04; AC-08, 09, 10, 13, 21 |
 | **E2b** Qualification | `career_work_items`, `career_assessments`. Output Pydantic schema (strict, `extra='forbid'`), prompt v1 in repo, `responses.parse` behind `CAREER_AI_ENABLED`. Evidence-ID validation, deterministic eligibility, fit/coverage formula, priority tiers. Best-effort immediate run after commit; work item stays pending if it fails. **`career_usage_ledger`, `career_accounts` and the `reserve()` spend gate (section 10)**: no paid call without a ledger row. All tests mock the client | 1 | FR-05; AC-15–20, 38, 39 |
 | **E2c** Profile AI import | Optional structured extraction of a résumé into a draft (facts tagged `imported`) | none | FR-02; AC-05 |
@@ -266,3 +266,26 @@ Invited users are told the admin can see their usage, cost and these counts, and
 - **Library note**: a `checkbox_group` sends nothing when no box is ticked, so a field default
   would turn "none ticked" into the default. `work_modes` has no field default (posting the step
   without one is an error); the step's own default covers a step not posted at all.
+
+## 13. E1d as built (2026-11-27)
+
+- **Table** `career_resumes`, one row per version, with `user_id`. It holds the encrypted
+  original file (none for pasted text), the encrypted extracted text, `text_truncated`, a
+  generated ASCII filename, the detected MIME type, size, SHA-256, `approved_at`, `retired_at`
+  and `is_default`. **One default per user is enforced by the database**: a partial unique index
+  `WHERE is_default = 1`. Migration `834dc169157b`, upgrade → downgrade → upgrade tested.
+- **Lifecycle**: uploaded → approved (the first approved one becomes the default) → retired.
+  Content never changes. Only a never-approved résumé can be deleted; an approved one is
+  retired, because applications (E3b) will reference it.
+- **Uploads**: 5 MB, the same as About. A request whose `Content-Length` is far over that is
+  refused with 413 before Starlette parses (and spools) it. The library's `accept` check names
+  the allowed extensions. The real type comes from the file's signature (`%PDF`, a DOCX zip with
+  `word/document.xml` under the existing zip-bomb limit, or a text extension), and the stored MIME
+  type is the detected one. Identical content to a résumé in use is refused.
+- **Truncation (D6)**: `resume_text.read_resume()` returns the text plus a `truncated` flag (PDF
+  pages over 15, or text over 20,000 characters), shown as "partial text". `extract_resume_text()`
+  is now a wrapper, so the About page behaves exactly as before.
+- **Download**: `attachment; filename="<generated>"`, `nosniff`, `no-store`. Pasted text
+  downloads as `.txt`.
+- **`encrypt_bytes` / `decrypt_bytes`** sit beside the text functions (D7), with the same key.
+  A changed token raises `DecryptionError`.
