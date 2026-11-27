@@ -1,0 +1,148 @@
+# -*- coding: utf-8 -*-
+"""
+The user's career data as one decrypted JSON document (FR-16, AC-36).
+
+Generic on purpose: every career table carries user_id (E0_ASSESSMENT.md
+I1), so the export reads each one filtered on the user and decrypts every
+`encrypted_*` column. A new career table is exported as soon as it's listed
+in EXPORTED_TABLES; tests/test_career_export.py fails if a career table is
+neither exported nor deliberately left out.
+
+Left out on purpose: the work queue and the alert outbox (operational
+state, no user data), and career_accounts (the admin's pause flags and
+notes about this user).
+
+Built in memory and returned to the route; nothing is written to disk.
+A field that fails to decrypt (wrong key) is marked, not fatal, so the rest
+of the export still comes out.
+
+Author:
+    Mike Ryan
+    MIT Licensed
+"""
+
+import base64
+import json
+from datetime import UTC, date, datetime
+from typing import Any
+
+from sqlalchemy import Select
+
+from ...db_init import async_db
+from ...db_tables import (
+    CareerAccounts,
+    CareerApplications,
+    CareerAssessments,
+    CareerCompanies,
+    CareerEvents,
+    CareerJobSnapshots,
+    CareerNotificationOutbox,
+    CareerOpportunities,
+    CareerOpportunitySources,
+    CareerPolicies,
+    CareerPolicyVersions,
+    CareerProfiles,
+    CareerProfileVersions,
+    CareerResumes,
+    CareerUsageLedger,
+    CareerWorkItems,
+)
+from ..encrypt import decrypt_bytes, decrypt_text
+
+EXPORT_SCHEMA_VERSION = "1"
+
+# export key -> table, in a readable order
+EXPORTED_TABLES = {
+    "profile_drafts": CareerProfiles,
+    "profile_versions": CareerProfileVersions,
+    "policy_drafts": CareerPolicies,
+    "policy_versions": CareerPolicyVersions,
+    "resumes": CareerResumes,
+    "companies": CareerCompanies,
+    "opportunities": CareerOpportunities,
+    "opportunity_sources": CareerOpportunitySources,
+    "job_snapshots": CareerJobSnapshots,
+    "assessments": CareerAssessments,
+    "applications": CareerApplications,
+    "events": CareerEvents,
+    "ai_usage": CareerUsageLedger,
+}
+NOT_EXPORTED = {CareerWorkItems, CareerNotificationOutbox, CareerAccounts}
+
+# Encrypted columns whose plaintext is JSON (the rest are plain text).
+_JSON_COLUMNS = {
+    "encrypted_wizard_state",
+    "encrypted_draft",
+    "encrypted_profile_json",
+    "encrypted_policy_json",
+    "encrypted_result",
+    "encrypted_eligibility_reasons",
+    "encrypted_details",
+}
+_FILE_COLUMN = "encrypted_file_bytes"
+DECRYPT_FAILED = {"error": "could not be decrypted with this server's key"}
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return value
+
+
+def _row(row, include_files: bool) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for column in row.__table__.columns:
+        name, value = column.name, getattr(row, column.name)
+        if name in ("user_id", "key_version"):
+            continue  # the whole export is one user's; key_version is internal
+        if not name.startswith("encrypted_"):
+            out[name] = _plain(value)
+            continue
+        key = name.removeprefix("encrypted_")
+        if value is None:
+            out[key] = None
+        elif name == _FILE_COLUMN:
+            if not include_files:
+                out["file_base64"] = None
+                out["file_included"] = False
+                continue
+            try:
+                out["file_base64"] = base64.b64encode(decrypt_bytes(value)).decode()
+                out["file_included"] = True
+            except Exception:
+                out["file_base64"] = DECRYPT_FAILED
+                out["file_included"] = False
+        else:
+            try:
+                text = decrypt_text(value)
+                out[key] = json.loads(text) if name in _JSON_COLUMNS else text
+            except Exception:
+                out[key] = DECRYPT_FAILED
+    return out
+
+
+async def build_export(user_id: str, *, include_files: bool = False) -> dict[str, Any]:
+    document: dict[str, Any] = {
+        "export_schema_version": EXPORT_SCHEMA_VERSION,
+        "exported_at": datetime.now(UTC).isoformat(),
+        "resume_files_included": include_files,
+        "notes": (
+            "Your MRIE career data, decrypted. Keep it private: it holds your "
+            "profile, search policy, résumés and application history."
+        ),
+    }
+    async with async_db.get_db_session() as session:
+        for key, table in EXPORTED_TABLES.items():
+            rows = (
+                await session.execute(
+                    Select(table)
+                    .where(table.user_id == user_id)
+                    .order_by(table.date_created, table.pkid)
+                )
+            ).scalars().all()
+            document[key] = [_row(r, include_files) for r in rows]
+    return document
+
+
+def export_filename(now: datetime | None = None) -> str:
+    return f"career-export-{(now or datetime.now(UTC)).strftime('%Y%m%d-%H%M%S')}.json"

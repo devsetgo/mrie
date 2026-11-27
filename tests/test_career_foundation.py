@@ -325,3 +325,27 @@ def test_login_as_replaces_an_existing_session(logged_in_client, career_on):
     user_id = create_user(logged_in_client)
     login_as(logged_in_client, user_id)
     assert logged_in_client.get("/career", headers=JSON).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/career/export",
+        "/career/profile/approve",
+        "/career/resumes",
+        "/career/opportunities/new",
+        "/career/alerts/read",
+    ],
+)
+def test_posts_are_404_not_403_while_the_module_is_off(logged_in_client, path):
+    # The module/access check runs before CSRF, so a POST without a token
+    # doesn't reveal that the route exists.
+    response = logged_in_client.post(path, data={}, headers=JSON)
+    assert response.status_code == 404
+
+
+def test_posts_are_404_not_403_without_career_access(client, career_on):
+    user_id = create_user(client)
+    login_as(client, user_id)
+    for path in ("/career/export", "/career/profile/approve", "/career/resumes"):
+        assert client.post(path, data={}, headers=JSON).status_code == 404, path

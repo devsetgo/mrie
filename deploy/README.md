@@ -83,6 +83,23 @@ After a `make docker-push`:
 docker compose up -d   # pull_policy: always fetches the newest :latest
 ```
 
+## Enabling the career module
+
+Off by default. The release that adds it carries several migrations, so back up first
+(`./db-backup.sh`). Then, in the server's `.env`:
+
+1. `CAREER_ENABLED=True`, then `docker compose up -d`. `/career` appears for the admin. Set up
+   the profile, search policy and résumés there; nothing is sent anywhere yet.
+2. For AI assessment: `CAREER_QUALIFICATION_MODEL=<model id>` and
+   `CAREER_MODEL_PRICES={"<model id>": {"input_per_mtok": <USD>, "output_per_mtok": <USD>}}`
+   (from OpenAI's pricing page; a model without a price is refused), then
+   `CAREER_AI_ENABLED=True`. The caps `CAREER_MONTHLY_AI_BUDGET_USD` (30) and
+   `CAREER_DAILY_AI_BUDGET_USD` (3) apply site-wide, the admin included.
+3. Assess one job and check its page before relying on it.
+
+To switch it off again, set `CAREER_AI_ENABLED=False` (stops all spending) or
+`CAREER_ENABLED=False` (hides the module). Neither deletes data.
+
 ## Backups
 
 ```sh

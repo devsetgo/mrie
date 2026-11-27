@@ -187,6 +187,8 @@ kind.
   Qualification runs through the work queue (`functions/career/work_queue.py`:
   lease-claimed items, fenced writes, retries); the prompt is versioned in
   `functions/career/prompts/` and its hash is stored with each assessment.
+  A new career table must be added to `functions/career/export_service.py`
+  (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 
 All of `notes.py`/`web_links.py`/the write endpoints in `about.py` require
 `Depends(check_login)`

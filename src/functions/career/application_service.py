@@ -115,7 +115,9 @@ async def approved_resumes(user_id: str) -> list[tuple[str, str, bool]]:
         rows = (
             await session.execute(
                 Select(
-                    CareerResumes.pkid, CareerResumes.version_label, CareerResumes.is_default
+                    CareerResumes.pkid,
+                    CareerResumes.version_label,
+                    CareerResumes.is_default,
                 )
                 .where(
                     CareerResumes.user_id == user_id,
@@ -263,7 +265,11 @@ async def set_stage(
                 application_id,
                 "stage",
                 when,
-                {"from": before, "to": stage, "note": (note or "").strip()[:MAX_TEXT] or None},
+                {
+                    "from": before,
+                    "to": stage,
+                    "note": (note or "").strip()[:MAX_TEXT] or None,
+                },
             )
         )
         await session.commit()
@@ -432,7 +438,9 @@ class ApplicationDetail:
     timeline: list[TimelineEntry]
 
 
-async def get_application(user_id: str, application_id: str) -> ApplicationDetail | None:
+async def get_application(
+    user_id: str, application_id: str
+) -> ApplicationDetail | None:
     async with async_db.get_db_session() as session:
         found = (
             await session.execute(
@@ -463,7 +471,9 @@ async def get_application(user_id: str, application_id: str) -> ApplicationDetai
                     CareerEvents.user_id == user_id,
                     CareerEvents.application_id == application_id,
                 )
-                .order_by(CareerEvents.event_at.desc(), CareerEvents.date_created.desc())
+                .order_by(
+                    CareerEvents.event_at.desc(), CareerEvents.date_created.desc()
+                )
             )
         ).all()
     timeline = []

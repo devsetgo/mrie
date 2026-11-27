@@ -84,7 +84,7 @@ passkey login with CSP enforced locally.
 | **E2c** Profile AI import | Optional structured extraction of a résumé into a draft (facts tagged `imported`) | none | FR-02; AC-05 |
 | **E3a** Review + dashboard ✓ (section 17) | Opportunity list/filters/fragment pagination, detail page with evidence, shortlist/dismiss/reopen with reason, career outbox rows shown on dashboard | 1 (outbox) | FR-06; AC-12, 40 |
 | **E3b** Applications ✓ (section 18) | `career_applications`, `career_events`. Record application (exact résumé version), stage transitions with events, follow-up dates | 1 | FR-07; AC-26, 37 |
-| **E3c** Export + release A | JSON export (in memory, authenticated, no-store). Docs (`CLAUDE.md` career section, `PROJECT_STATUS.md`). File-DB upgrade test on a copy | none | FR-16 core; AC-33, 35, 36 |
+| **E3c** Export + release A ✓ (section 19) | JSON export (in memory, authenticated, no-store). Docs (`CLAUDE.md` career section, `PROJECT_STATUS.md`). File-DB upgrade test on a copy | none | FR-16 core; AC-33, 35, 36 |
 
 ### Release B (automation), planned after A is in use
 
@@ -430,3 +430,19 @@ opportunity page.
 - **Derived "applied"** on the opportunities list: there is a submitted application, never a
   stored flag (spec 6.4). The dashboard lists follow-ups due by tomorrow.
 - **Not yet**: contacts (`career_contacts`), calendar export, offer comparison (P2).
+
+## 19. E3c as built (2026-11-27): Release A complete
+
+- **Export** (FR-16 core, AC-36): `GET /career/export` explains it, and `POST /career/export`
+  (CSRF plus a "yes, export" tick) returns one decrypted JSON document built in memory, never
+  stored, sent as an attachment with `no-store` and `nosniff`. It's generic: every table in
+  `export_service.EXPORTED_TABLES` is read filtered on the user, and every `encrypted_*` column
+  is decrypted (JSON parsed where it holds JSON). `user_id` and `key_version` are left out.
+  Original résumé files are included as base64 only when asked. Left out on purpose: the work
+  queue, the alert outbox, and `career_accounts` (the admin's notes about the user). A test fails
+  if a new `career_*` table is in neither list. A field that won't decrypt is marked, not fatal.
+- **Upgrade test** (AC-33): a file DB at the pre-career baseline with Notes, Links and About rows
+  is upgraded to head and downgraded again; counts and IDs are unchanged, and `alembic check`
+  passes.
+- **Docs**: a Career section in `PROJECT_STATUS.md` (slices, commits, rules, what's unverified,
+  next), and the enable steps in `deploy/README.md`.

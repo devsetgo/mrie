@@ -12,6 +12,7 @@ import subprocess
 import sys
 import textwrap
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,7 +67,7 @@ def test_processes_racing_never_exceed_the_cap(tmp_path):
     )  # fmt: skip
     db = tmp_path / "race.db"
     user_id = str(uuid.uuid4())
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute(
             "INSERT INTO users (pkid, user_name, is_active, is_admin, is_locked) "
             "VALUES (?, 'race', 1, 1, 0)",
@@ -89,7 +90,7 @@ def test_processes_racing_never_exceed_the_cap(tmp_path):
         out, err = worker.communicate(timeout=120)
         assert worker.returncode == 0, (out.decode()[-500:], err.decode()[-1500:])
 
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         (reserved,) = conn.execute(
             "SELECT COUNT(*) FROM career_usage_ledger WHERE status = 'reserved'"
         ).fetchone()

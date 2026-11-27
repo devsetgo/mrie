@@ -21,6 +21,7 @@ Author:
     MIT Licensed
 """
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -39,6 +40,7 @@ from pydantic_schemaforms import (
 
 from ..functions.career import (
     application_service,
+    export_service,
     opportunity_service,
     policy_forms,
     profile_forms,
@@ -88,6 +90,12 @@ from ..settings import settings
 
 router = APIRouter()
 require_career = require_module("career")
+# Every career POST: the module/access check first, then CSRF. In the other
+# order a POST without a token would get "403 invalid form" while the module
+# is off or the user has no access, which tells them the route exists; the
+# rule is a 404 for them. FastAPI caches require_career per request, so the
+# route's own Depends(require_career) reuses this result.
+CAREER_POST = [Depends(require_career), Depends(require_csrf)]
 
 # ?msg= values a document page knows. Anything else shows nothing, so the
 # query string can't put arbitrary text on the page.
@@ -355,7 +363,7 @@ def _add_document_routes(kind: DocumentKind) -> None:
         await kind.store.save_draft(career_user.user_id, document)
         return _see_other(f"{kind.url}?msg=imported")
 
-    csrf = [Depends(require_csrf)]
+    csrf = CAREER_POST
     router.add_api_route(
         kind.url.removeprefix("/career"),
         show,
@@ -483,7 +491,11 @@ def _refuse_oversized(request: Request) -> None:
 @router.post(
     "/resumes",
     response_class=HTMLResponse,
-    dependencies=[Depends(_refuse_oversized), Depends(require_csrf)],
+    dependencies=[
+        Depends(require_career),
+        Depends(_refuse_oversized),
+        Depends(require_csrf),
+    ],
 )
 async def resumes_upload(
     request: Request, career_user: ModuleUser = Depends(require_career)
@@ -580,7 +592,7 @@ _RESUME_ACTIONS = {
 }
 
 
-@router.post("/resumes/{resume_id}/{action}", dependencies=[Depends(require_csrf)])
+@router.post("/resumes/{resume_id}/{action}", dependencies=CAREER_POST)
 async def resume_action(
     resume_id: str, action: str, career_user: ModuleUser = Depends(require_career)
 ):
@@ -772,7 +784,7 @@ async def opportunity_new(
 @router.post(
     "/opportunities/new",
     response_class=HTMLResponse,
-    dependencies=[Depends(require_csrf)],
+    dependencies=CAREER_POST,
 )
 async def opportunity_create(
     request: Request,
@@ -840,7 +852,7 @@ async def opportunity_detail(
 @router.post(
     "/opportunities/{opportunity_id}/description",
     response_class=HTMLResponse,
-    dependencies=[Depends(require_csrf)],
+    dependencies=CAREER_POST,
 )
 async def opportunity_add_description(
     request: Request,
@@ -907,9 +919,7 @@ async def _queue_assessment(
     return result
 
 
-@router.post(
-    "/opportunities/{opportunity_id}/assess", dependencies=[Depends(require_csrf)]
-)
+@router.post("/opportunities/{opportunity_id}/assess", dependencies=CAREER_POST)
 async def opportunity_assess(
     opportunity_id: str,
     background: BackgroundTasks,
@@ -938,9 +948,7 @@ def _waiting_reason(status) -> str | None:
     return "Waiting to be assessed."
 
 
-@router.post(
-    "/opportunities/{opportunity_id}/review", dependencies=[Depends(require_csrf)]
-)
+@router.post("/opportunities/{opportunity_id}/review", dependencies=CAREER_POST)
 async def opportunity_review(
     request: Request,
     opportunity_id: str,
@@ -962,7 +970,7 @@ async def opportunity_review(
     return _see_other(f"{OPPORTUNITIES_URL}/{opportunity_id}?msg=r_{result.value}")
 
 
-@router.post("/alerts/read", dependencies=[Depends(require_csrf)])
+@router.post("/alerts/read", dependencies=CAREER_POST)
 async def alerts_read(
     request: Request, career_user: ModuleUser = Depends(require_career)
 ):
@@ -1133,7 +1141,7 @@ async def application_new(
 @router.post(
     "/applications/new",
     response_class=HTMLResponse,
-    dependencies=[Depends(require_csrf)],
+    dependencies=CAREER_POST,
 )
 async def application_create(
     request: Request,
@@ -1227,9 +1235,7 @@ async def application_detail(
     )
 
 
-@router.post(
-    "/applications/{application_id}/stage", dependencies=[Depends(require_csrf)]
-)
+@router.post("/applications/{application_id}/stage", dependencies=CAREER_POST)
 async def application_stage(
     request: Request,
     application_id: str,
@@ -1258,7 +1264,7 @@ async def application_stage(
 @router.post(
     "/applications/{application_id}/events",
     response_class=HTMLResponse,
-    dependencies=[Depends(require_csrf)],
+    dependencies=CAREER_POST,
 )
 async def application_event(
     request: Request,
@@ -1293,3 +1299,62 @@ async def application_event(
         clear_followup=bool(data.get("clear_follow_up")),
     )
     return _see_other(f"{APPLICATIONS_URL}/{application_id}?msg=event")
+
+
+# --- export ----------------------------------------------------------------------
+
+EXPORT_URL = "/career/export"
+
+
+class ExportForm(FormModel):
+    confirm: Literal[True] = Field(
+        title="I understand the file holds my private career data, decrypted",
+        unchecked_message="Tick this to export.",
+    )
+    include_resume_files: bool = Field(
+        False,
+        title="Include my original résumé files (makes the file much larger)",
+    )
+
+
+@router.get("/export", response_class=HTMLResponse)
+async def export_page(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    form_html = await render_form_html_async(
+        ExportForm, **form_options(request, EXPORT_URL)
+    )
+    return templates.TemplateResponse(
+        request=request, name="career/export.html", context={"form_html": form_html}
+    )
+
+
+@router.post("/export", dependencies=CAREER_POST)
+async def export_download(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    """The download itself: built in memory, never stored, never cached."""
+    options = form_options(request, EXPORT_URL)
+    result = ExportForm.validate(await request.form(), **options)
+    if not result.is_valid:
+        return templates.TemplateResponse(
+            request=request,
+            name="career/export.html",
+            context={"form_html": await result.render_with_errors_async()},
+        )
+    document = await export_service.build_export(
+        career_user.user_id,
+        include_files=bool(result.data.get("include_resume_files")),
+    )
+    logger.info("career export downloaded")  # no counts or contents in the log
+    return Response(
+        content=json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8"),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{export_service.export_filename()}"'
+            ),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
