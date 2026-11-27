@@ -54,14 +54,22 @@ def _form(**overrides) -> dict:
                     "start": "2020-01",
                     "end": None,
                     "facts": [
-                        {"fact_id": None, "statement": "Led a team of 9.", "verification": "owner_confirmed"},
+                        {
+                            "fact_id": None,
+                            "statement": "Led a team of 9.",
+                            "verification": "owner_confirmed",
+                        },
                     ],
                 }
             ]
         },
         "leadership": {"annual_budget": 1500000, "budget_currency": "USD"},
         "education": {"education": []},
-        "skills": {"skill_groups": [{"category": "Languages", "skills": "Python, SQL, python, "}]},
+        "skills": {
+            "skill_groups": [
+                {"category": "Languages", "skills": "Python, SQL, python, "}
+            ]
+        },
     }
     data.update(overrides)
     return data
@@ -86,9 +94,21 @@ def test_fact_ids_survive_an_edit_round_trip():
 def test_forged_or_repeated_fact_ids_are_replaced():
     data = _form()
     data["employment"]["roles"][0]["facts"] = [
-        {"fact_id": "f-0000000a", "statement": "First.", "verification": "owner_confirmed"},
-        {"fact_id": "f-0000000a", "statement": "Second.", "verification": "owner_confirmed"},
-        {"fact_id": '" onload="x', "statement": "Third.", "verification": "owner_confirmed"},
+        {
+            "fact_id": "f-0000000a",
+            "statement": "First.",
+            "verification": "owner_confirmed",
+        },
+        {
+            "fact_id": "f-0000000a",
+            "statement": "Second.",
+            "verification": "owner_confirmed",
+        },
+        {
+            "fact_id": '" onload="x',
+            "statement": "Third.",
+            "verification": "owner_confirmed",
+        },
     ]
     ids = [f.id for f in profile_from_form(data).employment[0].facts]
     assert ids[0] == "f-0000000a"
@@ -151,7 +171,10 @@ def test_import_stores_no_citizenship():
             "don't fit",
         ),
         # yaml.safe_load refuses Python object tags.
-        ('schema_version: "draft-1.0"\nprofile: !!python/object:os.system {}', "valid YAML"),
+        (
+            'schema_version: "draft-1.0"\nprofile: !!python/object:os.system {}',
+            "valid YAML",
+        ),
     ],
 )
 def test_bad_imports_are_refused_with_a_message(text, message):
@@ -167,7 +190,7 @@ def _csrf(client, path="/career/profile") -> str:
 
 
 def _import_seed(client, replace=False):
-    data = {"csrf_token": _csrf(client, "/career/profile/import"), "profile_text": SEED}
+    data = {"csrf_token": _csrf(client, "/career/profile/import"), "seed_text": SEED}
     if replace:
         data["replace_draft"] = "on"
     return client.post("/career/profile/import", data=data, follow_redirects=False)
@@ -227,7 +250,9 @@ def test_import_then_approve(logged_in_client, career_on):
     assert SEED_EMPLOYER in page
 
 
-def test_approving_an_unchanged_profile_makes_no_new_version(logged_in_client, career_on):
+def test_approving_an_unchanged_profile_makes_no_new_version(
+    logged_in_client, career_on
+):
     _import_seed(logged_in_client)
     _approve(logged_in_client)
     _import_seed(logged_in_client)
@@ -241,7 +266,10 @@ def test_approve_refuses_a_draft_that_changed(logged_in_client, career_on):
     _import_seed(logged_in_client)
     response = _approve(logged_in_client, draft_hash="0" * 64)
     assert response.headers["location"] == "/career/profile?msg=stale"
-    assert _rows(logged_in_client, CareerProfileVersions, _admin_id(logged_in_client)) == []
+    assert (
+        _rows(logged_in_client, CareerProfileVersions, _admin_id(logged_in_client))
+        == []
+    )
 
 
 def test_approve_without_a_draft(logged_in_client, career_on):
@@ -277,7 +305,13 @@ def test_unknown_message_key_shows_nothing(logged_in_client, career_on):
 
 
 @pytest.mark.parametrize(
-    "path", ["/career/profile/import", "/career/profile/approve", "/career/profile/discard", "/career/profile/edit"]
+    "path",
+    [
+        "/career/profile/import",
+        "/career/profile/approve",
+        "/career/profile/discard",
+        "/career/profile/edit",
+    ],
 )
 def test_profile_posts_need_the_csrf_token(logged_in_client, career_on, path):
     logged_in_client.get("/career/profile")
@@ -319,7 +353,11 @@ def test_wizard_walkthrough_saves_a_draft(logged_in_client, career_on):
     for number, fields in enumerate(steps):
         response = client.post(
             "/career/profile/edit",
-            data={"csrf_token": CSRF_RE.search(html).group(1), "_sf_wizard_step": str(number), **fields},
+            data={
+                "csrf_token": CSRF_RE.search(html).group(1),
+                "_sf_wizard_step": str(number),
+                **fields,
+            },
             follow_redirects=False,
         )
         assert response.status_code == 200, (number, response.text[:500])
@@ -327,7 +365,10 @@ def test_wizard_walkthrough_saves_a_draft(logged_in_client, career_on):
     # The review step: Submit is the final submit.
     response = client.post(
         "/career/profile/edit",
-        data={"csrf_token": CSRF_RE.search(html).group(1), "_sf_wizard_step": str(len(steps))},
+        data={
+            "csrf_token": CSRF_RE.search(html).group(1),
+            "_sf_wizard_step": str(len(steps)),
+        },
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -377,7 +418,9 @@ def test_another_user_sees_none_of_the_profile(logged_in_client, career_on):
     assert "Approved, version" not in logged_in_client.get("/career").text
 
     # The admin's draft hash is no use to them: they have no draft.
-    response = _approve(logged_in_client, draft_hash=admin_hash.group(1) if admin_hash else "0" * 64)
+    response = _approve(
+        logged_in_client, draft_hash=admin_hash.group(1) if admin_hash else "0" * 64
+    )
     assert response.headers["location"] == "/career/profile?msg=no_draft"
     assert _rows(logged_in_client, CareerProfileVersions, other) == []
 
@@ -417,8 +460,16 @@ def test_a_known_id_is_not_reused_twice():
 
     data = _form()
     data["employment"]["roles"][0]["facts"] = [
-        {"fact_id": None, "statement": "Led a team of 9.", "verification": "owner_confirmed"},
-        {"fact_id": None, "statement": "led  a team of 9.", "verification": "owner_confirmed"},
+        {
+            "fact_id": None,
+            "statement": "Led a team of 9.",
+            "verification": "owner_confirmed",
+        },
+        {
+            "fact_id": None,
+            "statement": "led  a team of 9.",
+            "verification": "owner_confirmed",
+        },
     ]
     known = known_fact_ids(profile_from_form(_form()))
     ids = [f.id for f in profile_from_form(data, known).employment[0].facts]
@@ -433,7 +484,10 @@ def test_every_wizard_step_can_be_left_empty(logged_in_client, career_on):
     for number in range(5):
         response = logged_in_client.post(
             "/career/profile/edit",
-            data={"csrf_token": CSRF_RE.search(html).group(1), "_sf_wizard_step": str(number)},
+            data={
+                "csrf_token": CSRF_RE.search(html).group(1),
+                "_sf_wizard_step": str(number),
+            },
             follow_redirects=False,
         )
         assert response.status_code == 200, number
@@ -448,11 +502,11 @@ def test_every_wizard_step_can_be_left_empty(logged_in_client, career_on):
 
 
 def test_unusable_wizard_state_is_dropped_not_an_error(logged_in_client, career_on):
-    from src.functions.career import profile_service
+    from src.functions.career.profile_service import profile_store
 
     admin = _admin_id(logged_in_client)
     logged_in_client.portal.call(
-        profile_service.save_wizard_state, admin, {"version": 99, "junk": True}
+        profile_store.save_wizard_state, admin, {"version": 99, "junk": True}
     )
     assert logged_in_client.get("/career/profile/edit").status_code == 200
     (row,) = _rows(logged_in_client, CareerProfiles, admin)

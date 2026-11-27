@@ -77,7 +77,7 @@ passkey login with CSP enforced locally.
 |---|---|---|---|
 | **E1a** Foundation | Settings (`CAREER_ENABLED`, `CAREER_AI_ENABLED`, `CAREER_SEARCH_ENABLED`, all default False; added to `.env.sample` + `deploy/.env.pre-prd`). `src/endpoints/career.py` router with `Depends(check_login)` mounted only when enabled (404 otherwise). `csrf.py`. SchemaForms adapter (nonce, markers, CSRF). Sidebar section in `base_app.html` behind the flag. Plausible skipped on `/career`. Empty dashboard | none | FR-01; AC-01, 02, 04, 07 (adapter), 31 |
 | **E1b** Profile ✓ (section 11) | `career_profiles` + `career_profile_versions`. Profile `FormModel` (employment → repeating facts, education, leadership/finance nullable, work authorization statement). Draft saved encrypted server-side (`save_steps` wizard). Approve → immutable version with content hash. Paste-text import into a draft (no AI yet) | 1 | FR-02; AC-05 (manual part), 07, 32 |
-| **E1c** Search policy | `career_policies` + versions. Policy form (regions/tiers, work modes, compensation floor nullable, weights validated to 100, exclusions, degree policy). Approve → version | 1 | FR-02 (policy half); AC-18 (weight validation) |
+| **E1c** Search policy ✓ (section 12) | `career_policies` + versions. Policy form (regions/tiers, work modes, compensation floor nullable, weights validated to 100, exclusions, degree policy). Approve → version | 1 | FR-02 (policy half); AC-18 (weight validation) |
 | **E1d** Résumé library | `career_resumes`. `encrypt_bytes`. Upload (PDF/DOCX/paste, 5 MB, type sniffing), extract text with truncation flag, approve/default, private download (`attachment`, `no-store`, safe filename) | 1 | FR-03; AC-06, 32 |
 | **E2a** Opportunity import | `career_companies`, `career_opportunities`, `career_opportunity_sources`, `career_job_snapshots`. Manual paste/URL import via `page_fetch` (guarded). Normalization, paragraph evidence IDs, URL canonicalization, identity precedence (a)–(c) with upsert. Incomplete state on fetch failure | 1 | FR-04; AC-08, 09, 10, 13, 21 |
 | **E2b** Qualification | `career_work_items`, `career_assessments`. Output Pydantic schema (strict, `extra='forbid'`), prompt v1 in repo, `responses.parse` behind `CAREER_AI_ENABLED`. Evidence-ID validation, deterministic eligibility, fit/coverage formula, priority tiers. Best-effort immediate run after commit; work item stays pending if it fails. **`career_usage_ledger`, `career_accounts` and the `reserve()` spend gate (section 10)**: no paid call without a ledger row. All tests mock the client | 1 | FR-05; AC-15–20, 38, 39 |
@@ -241,3 +241,28 @@ Invited users are told the admin can see their usage, cost and these counts, and
 - **Library notes:** a wizard step whose sub-form has no default fails with "Field required"
   when nothing on it is filled in, so every step has a `default_factory`. `render_async` runs in a
   thread and keeps the CSP nonce (contextvars are copied).
+
+## 12. E1c as built (2026-11-27)
+
+- **Shared "versioned document"**: the profile's storage and routes became generic.
+  `versioned_store.py::VersionedStore` (draft row + immutable versions, approve-what-you-reviewed,
+  one transaction) and `career.py::DocumentKind` (six routes, one set of templates). The profile
+  and the policy are one `DocumentKind` each, so a fix applies to both.
+- **Tables** `career_policies` + `career_policy_versions`, same shape as the profile's, with
+  `user_id` (I1). Migration `8ca9683606e2`, upgrade → downgrade → upgrade tested; `alembic check` clean.
+- **SearchPolicyV1**: regions with tiers (`preferred`, `selective`, `lower_priority`, `excluded`:
+  only `excluded` rules a job out, AC-38), work modes, relocation, travel limit, role aliases and
+  responsibility keywords, excluded employers, degree policy (five rule types →
+  proceed / proceed if experience matches / review / deprioritize / exclude), compensation
+  (minor units; minimums are a hard rule only when ticked, and an unstated salary is always a
+  review), the six fit weights (**validated to total 100**, AC-18 part) and the priority
+  thresholds. No demographic fields.
+- **Not yet in the policy**: desirability weights (section 11.3) and notification rules (E7).
+  They'll be added as fields with defaults, so older versions still load.
+- **Import**: the seed's `search_policy` section. `proposed_defaults_not_approved` thresholds
+  are imported into the draft (it still needs approval); its budgets and polling intervals are
+  deployment settings, not policy, and are reported as ignored. Seed loading is shared in
+  `seed_import.py`.
+- **Library note**: a `checkbox_group` sends nothing when no box is ticked, so a field default
+  would turn "none ticked" into the default. `work_modes` has no field default (posting the step
+  without one is an error); the step's own default covers a step not posted at all.

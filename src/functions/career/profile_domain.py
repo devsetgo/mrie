@@ -12,18 +12,26 @@ Fact IDs (`f-` + 8 hex) are stable across versions, so an assessment that
 cites "f-1a2b3c4d" still points at the same statement after later edits.
 Removing a fact from the form retires it: older versions keep it.
 
+canonical_json/content_hash live in documents.py (shared with the
+search policy); they're re-exported here for callers that only know profiles.
+
 Author:
     Mike Ryan
     MIT Licensed
 """
 
-import hashlib
-import json
 import re
 import secrets
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from .documents import (  # noqa: F401 (re-exported)
+    canonical_json,
+    content_hash,
+    join_tags,
+    split_tags,
+)
 
 SCHEMA_VERSION = "1"
 FACT_ID_RE = re.compile(r"^f-[0-9a-f]{8}$")
@@ -108,20 +116,6 @@ class CareerProfileV1(_Strict):
 
 
 # --- form data <-> profile ---------------------------------------------------
-
-
-def _split_tags(value: str | None) -> tuple[str, ...]:
-    """'a, b,,a' -> ('a', 'b'): trimmed, blanks dropped, first spelling kept."""
-    seen: dict[str, str] = {}
-    for part in (value or "").split(","):
-        tag = part.strip()
-        if tag and tag.casefold() not in seen:
-            seen[tag.casefold()] = tag
-    return tuple(seen.values())
-
-
-def _join_tags(values) -> str:
-    return ", ".join(values)
 
 
 def _new_fact_id(taken: set[str]) -> str:
@@ -232,12 +226,12 @@ def profile_from_form(
             for item in (data.get("education") or {}).get("education") or []
         ),
         skill_groups=tuple(
-            SkillGroup(category=g["category"], skills=_split_tags(g.get("skills")))
+            SkillGroup(category=g["category"], skills=split_tags(g.get("skills")))
             for g in skills.get("skill_groups") or []
         ),
-        industries=_split_tags(skills.get("industries")),
-        competencies=_split_tags(skills.get("competencies")),
-        projects=_split_tags(skills.get("projects")),
+        industries=split_tags(skills.get("industries")),
+        competencies=split_tags(skills.get("competencies")),
+        projects=split_tags(skills.get("projects")),
     )
 
 
@@ -273,28 +267,14 @@ def profile_to_form(profile: CareerProfileV1) -> dict[str, Any]:
         "education": {"education": [e.model_dump() for e in profile.education]},
         "skills": {
             "skill_groups": [
-                {"category": g.category, "skills": _join_tags(g.skills)}
+                {"category": g.category, "skills": join_tags(g.skills)}
                 for g in profile.skill_groups
             ],
-            "industries": _join_tags(profile.industries),
-            "competencies": _join_tags(profile.competencies),
-            "projects": _join_tags(profile.projects),
+            "industries": join_tags(profile.industries),
+            "competencies": join_tags(profile.competencies),
+            "projects": join_tags(profile.projects),
         },
     }
-
-
-def canonical_json(profile: CareerProfileV1) -> str:
-    """Stable JSON: the same profile always gives the same bytes and hash."""
-    return json.dumps(
-        profile.model_dump(mode="json"),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
-
-
-def content_hash(profile: CareerProfileV1) -> str:
-    return hashlib.sha256(canonical_json(profile).encode("utf-8")).hexdigest()
 
 
 def load_profile(raw_json: str) -> CareerProfileV1:

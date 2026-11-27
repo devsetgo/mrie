@@ -216,9 +216,12 @@ Retain existing package and import patterns. If SQLAlchemy models are split, imp
 class JobSource(Protocol):
     async def fetch(self, config: SourceConfig, cursor: str | None) -> FetchResult: ...
 
+
 class QualificationProvider(Protocol):
-    async def qualify(self, job: JobSnapshot, profile: ApprovedProfile,
-                      policy: QualificationPolicy) -> AssessmentOutput: ...
+    async def qualify(
+        self, job: JobSnapshot, profile: ApprovedProfile, policy: QualificationPolicy
+    ) -> AssessmentOutput: ...
+
 
 class NotificationChannel(Protocol):
     async def deliver(self, event: NotificationEvent) -> DeliveryResult: ...

@@ -48,14 +48,15 @@ Apply it once at the final output point rather than at 30 emission sites. For ex
 `render_form_html`. A single helper could do it:
 
 ```python
-_NONCE_RE = re.compile(r'^[A-Za-z0-9+/_=-]{8,128}$')
-_SCRIPT_OPEN_RE = re.compile(r'<script\b(?![^>]*\snonce=)', re.IGNORECASE)
+_NONCE_RE = re.compile(r"^[A-Za-z0-9+/_=-]{8,128}$")
+_SCRIPT_OPEN_RE = re.compile(r"<script\b(?![^>]*\snonce=)", re.IGNORECASE)
+
 
 def apply_script_nonce(markup: str, nonce: str | None) -> str:
     if nonce is None:
         return markup
     if not _NONCE_RE.fullmatch(nonce):
-        raise ValueError('script_nonce must be a base64/base64url token')
+        raise ValueError("script_nonce must be a base64/base64url token")
     return SafeHTML(_SCRIPT_OPEN_RE.sub(f'<script nonce="{nonce}"', markup))
 ```
 

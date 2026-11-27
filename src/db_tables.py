@@ -461,3 +461,39 @@ class CareerProfileVersions(schema_base, async_db.Base):
     content_hash = Column(String(64), nullable=False)
     approved_at = Column(DateTime, nullable=False)
     key_version = Column(Integer, nullable=False, default=1)
+
+
+class CareerPolicies(schema_base, async_db.Base):
+    """One row per user: the search policy being edited, not yet approved."""
+
+    __tablename__ = "career_policies"
+    __table_args__ = {"comment": "Career search policy drafts, one per user"}
+
+    user_id = Column(
+        String, ForeignKey(USERS_PKID_FK), nullable=False, unique=True, index=True
+    )
+    encrypted_wizard_state = Column(LargeBinary, nullable=True)
+    encrypted_draft = Column(LargeBinary, nullable=True)
+    draft_updated_at = Column(DateTime, nullable=True)
+    key_version = Column(Integer, nullable=False, default=1)
+
+
+class CareerPolicyVersions(schema_base, async_db.Base):
+    """Approved search policies; immutable, like CareerProfileVersions."""
+
+    __tablename__ = "career_policy_versions"
+    __table_args__ = (
+        UniqueConstraint("user_id", "version_no", name="uq_career_policy_version"),
+        {"comment": "Immutable approved career search policy versions"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    policy_id = Column(
+        String, ForeignKey("career_policies.pkid"), nullable=False, index=True
+    )
+    version_no = Column(Integer, nullable=False)
+    schema_version = Column(String(20), nullable=False)
+    encrypted_policy_json = Column(LargeBinary, nullable=False)
+    content_hash = Column(String(64), nullable=False)
+    approved_at = Column(DateTime, nullable=False)
+    key_version = Column(Integer, nullable=False, default=1)

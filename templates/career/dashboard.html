@@ -3,23 +3,25 @@
 {% block page_head_title %}Career{% endblock %}
 {% block page_breadcrumb %} Career{% endblock %}
 {% block body %}
+{% for kind, state in documents %}
 <div class="card mb-3">
   <div class="card-body">
-    <h2 class="h5 card-title">Profile</h2>
-    {% if profile_version %}
-    <p class="card-text">Approved, version {{ profile_version }}.{% if profile_has_draft %} You also have an unapproved draft.{% endif %}</p>
-    {% elif profile_has_draft %}
-    <p class="card-text">You have a draft that isn't approved yet. Job assessments need an approved profile.</p>
+    <h2 class="h5 card-title">{{ kind.title }}</h2>
+    {% if state.active_version_no %}
+    <p class="card-text">Approved, version {{ state.active_version_no }}.{% if state.editing %} You also have an unapproved draft.{% endif %}</p>
+    {% elif state.editing %}
+    <p class="card-text">You have a draft that isn't approved yet. Job assessments need an approved {{ kind.noun }}.</p>
     {% else %}
-    <p class="card-text">Nothing here yet. Start with your profile: job assessments use it.</p>
+    <p class="card-text">Nothing here yet. Job assessments use your approved {{ kind.noun }}.</p>
     {% endif %}
-    <a class="btn btn-primary btn-sm" href="/career/profile">Open profile</a>
+    <a class="btn btn-primary btn-sm" href="{{ kind.url }}">Open {{ kind.noun }}</a>
   </div>
 </div>
+{% endfor %}
 <div class="card">
   <div class="card-body">
     <p class="card-text">
-      Your search policy, résumés and opportunities will appear here.
+      Your résumés and opportunities will appear here.
       Only you can see them.
     </p>
     <ul class="list-unstyled small text-muted mb-0">

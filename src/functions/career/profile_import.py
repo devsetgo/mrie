@@ -1,16 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-Imports a profile file in the seed format (`schema_version: "draft-1.0"`,
-see docs/career/SAMPLE_CAREER_PROFILE_SEED.yaml) into a profile draft.
+Imports the `profile` section of a career seed file (seed_import.py) into a
+profile draft. `objectives` and `search_policy` are ignored here; the
+search policy imports its own section.
 
-Only the `profile` section is read; `objectives` and `search_policy` belong
-to the search policy (E1c). Imported facts are marked `imported` until the
-owner confirms them. Citizenship is not stored: `us_citizen: true` only sets
-"authorized to work" to yes, which is the one thing the module needs.
-
-The text is user input: yaml.safe_load (no Python objects), a size cap, and
-the result goes through ProfileForm's own validation, which bounds every
-list and string before anything is stored.
+Imported facts are marked `imported` until the owner confirms them.
+Citizenship is not stored: `us_citizen: true` only sets "authorized to
+work" to yes, which is the one thing the module needs.
 
 Author:
     Mike Ryan
@@ -20,14 +16,22 @@ Author:
 from dataclasses import dataclass, field
 from typing import Any
 
-import yaml
 from pydantic import ValidationError
 
 from .profile_domain import CareerProfileV1, profile_from_form
 from .profile_forms import ProfileForm
+from .seed_import import (
+    MAX_IMPORT_CHARS,  # noqa: F401 (re-exported for the route's form limit)
+    SeedImportError,
+    describe_errors,
+    load_seed,
+)
+from .seed_import import int_or_none as _int
+from .seed_import import tags as _tags
+from .seed_import import text_or_none as _text
 
-MAX_IMPORT_CHARS = 256 * 1024
-SUPPORTED_SCHEMA = "draft-1.0"
+# The profile's import errors are the seed loader's.
+ProfileImportError = SeedImportError
 IMPORT_SOURCE = "Profile import"
 _PROFILE_KEYS = {
     "work_authorization",
@@ -39,40 +43,14 @@ _PROFILE_KEYS = {
 }
 
 
-class ProfileImportError(ValueError):
-    """A message safe to show the user."""
-
-
 @dataclass
 class ImportResult:
     profile: CareerProfileV1
     ignored: list[str] = field(default_factory=list)
 
 
-def _text(value) -> str | None:
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
-
-
-def _int(value) -> int | None:
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    text = str(value).strip().replace(",", "")
-    return int(text) if text.isdigit() else None
-
-
 def _yes_no(value) -> str:
     return {True: "yes", False: "no"}.get(value, "unknown")
-
-
-def _tags(values) -> str:
-    if not isinstance(values, list):
-        return ""
-    return ", ".join(str(v).strip() for v in values if _text(v))
 
 
 def _form_data(profile: dict) -> dict[str, Any]:
@@ -105,7 +83,9 @@ def _form_data(profile: dict) -> dict[str, Any]:
         "basics": {
             # Only "yes" is inferred: not being a citizen says nothing about
             # being authorized to work.
-            "authorized_to_work": "yes" if auth.get("us_citizen") is True else "unknown",
+            "authorized_to_work": "yes"
+            if auth.get("us_citizen") is True
+            else "unknown",
             "sponsorship_required": _yes_no(
                 auth.get("us_employment_sponsorship_required")
             ),
@@ -146,38 +126,15 @@ def _form_data(profile: dict) -> dict[str, Any]:
     }
 
 
-def _describe(error: ValidationError) -> str:
-    parts = []
-    for item in error.errors()[:5]:
-        where = ".".join(str(p) for p in item["loc"])
-        parts.append(f"{where}: {item['msg']}")
-    more = len(error.errors()) - 5
-    if more > 0:
-        parts.append(f"and {more} more")
-    return "; ".join(parts)
-
-
 def import_profile(
     text: str, known_ids: dict[tuple[str, str], str] | None = None
 ) -> ImportResult:
-    if len(text) > MAX_IMPORT_CHARS:
-        raise ProfileImportError("The file is too large (256 KB at most).")
-    try:
-        document = yaml.safe_load(text)
-    except yaml.YAMLError:
-        raise ProfileImportError("That isn't valid YAML or JSON.") from None
-    if not isinstance(document, dict):
-        raise ProfileImportError("Expected a YAML mapping at the top level.")
-    if document.get("schema_version") != SUPPORTED_SCHEMA:
-        raise ProfileImportError(f'Expected schema_version "{SUPPORTED_SCHEMA}".')
-    profile = document.get("profile")
-    if not isinstance(profile, dict):
-        raise ProfileImportError("The file has no profile section.")
+    document, profile = load_seed(text, "profile")
 
     try:
         form = ProfileForm.model_validate(_form_data(profile))
     except ValidationError as error:
-        raise ProfileImportError(f"Some values don't fit: {_describe(error)}") from None
+        raise ProfileImportError(describe_errors(error)) from None
 
     ignored = sorted(k for k in document if k not in {"schema_version", "profile"})
     ignored += sorted(f"profile.{k}" for k in profile if k not in _PROFILE_KEYS)

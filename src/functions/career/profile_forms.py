@@ -144,9 +144,7 @@ class LeadershipStep(FormModel):
     budget_currency: str = Field(
         "USD", title="Budget currency", pattern=r"^[A-Z]{3}$", max_length=3
     )
-    reporting_level: str | None = Field(
-        None, title="Who you report to", max_length=300
-    )
+    reporting_level: str | None = Field(None, title="Who you report to", max_length=300)
     investment_authority: str | None = Field(
         None, title="Investment authority", max_length=1000, ui_element="textarea"
     )
@@ -210,7 +208,10 @@ class SkillsStep(FormModel):
         "", title="Transferable competencies", max_length=2000, ui_element="tags"
     )
     projects: str = Field(
-        "", title="Projects (open source, side work)", max_length=2000, ui_element="tags"
+        "",
+        title="Projects (open source, side work)",
+        max_length=2000,
+        ui_element="tags",
     )
 
 

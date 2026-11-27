@@ -165,7 +165,10 @@ kind.
   `functions/csrf.py::require_csrf`. Forms are pydantic-schemaforms,
   with options from `functions/career/forms.py::form_options()` passed to
   both render and `validate()`. Two-user tests use `tests/helpers.py`
-  (`create_user`, `login_as`).
+  (`create_user`, `login_as`). The profile and the search policy are
+  "versioned documents" (draft → approved immutable versions): one
+  `DocumentKind` each in `career.py`, sharing the routes, the templates
+  (`career/document*.html`) and `functions/career/versioned_store.py`.
 
 All of `notes.py`/`web_links.py`/the write endpoints in `about.py` require
 `Depends(check_login)`
@@ -177,7 +180,7 @@ agnostic to how the session was populated.
 - `src/db_tables.py` — SQLAlchemy models (`Users`, `Notes`, `NoteMetrics`,
   `WebLinks`, `Categories`, `Notifications`, `WebAuthnCredentials`,
   `AboutPage`, `AboutImages`, and the career tables `CareerProfiles`,
-  `CareerProfileVersions`). Notes'
+  `CareerProfileVersions`, `CareerPolicies`, `CareerPolicyVersions`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`

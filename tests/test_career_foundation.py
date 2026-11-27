@@ -113,7 +113,10 @@ def test_session_claiming_admin_is_not_trusted(client, career_on):
     ("user", "expected"),
     [
         (None, False),
-        (SimpleNamespace(is_active=True, is_locked=False, is_admin=True, roles={}), True),
+        (
+            SimpleNamespace(is_active=True, is_locked=False, is_admin=True, roles={}),
+            True,
+        ),
         (
             SimpleNamespace(
                 is_active=True, is_locked=False, is_admin=False, roles={"career": True}
@@ -133,9 +136,20 @@ def test_session_claiming_admin_is_not_trusted(client, career_on):
             ),
             False,
         ),
-        (SimpleNamespace(is_active=True, is_locked=False, is_admin=False, roles=None), False),
-        (SimpleNamespace(is_active=False, is_locked=False, is_admin=True, roles={}), False),
-        (SimpleNamespace(is_active=True, is_locked=True, is_admin=True, roles={}), False),
+        (
+            SimpleNamespace(
+                is_active=True, is_locked=False, is_admin=False, roles=None
+            ),
+            False,
+        ),
+        (
+            SimpleNamespace(is_active=False, is_locked=False, is_admin=True, roles={}),
+            False,
+        ),
+        (
+            SimpleNamespace(is_active=True, is_locked=True, is_admin=True, roles={}),
+            False,
+        ),
     ],
 )
 def test_user_has_module(user, expected):
@@ -213,7 +227,9 @@ class SyntheticJob(FormModel):
         ui_element="select",
         ui_options={"choices": ["manual", "url"]},
     )
-    url: str | None = Field(None, title="URL", ui_show_when={"field": "mode", "equals": "url"})
+    url: str | None = Field(
+        None, title="URL", ui_show_when={"field": "mode", "equals": "url"}
+    )
 
 
 class SyntheticProfile(FormModel):
@@ -233,7 +249,9 @@ def _forms_app() -> TestClient:
             SyntheticProfile, **form_options(request, "/form")
         )
 
-    @app.post("/form", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
+    @app.post(
+        "/form", response_class=HTMLResponse, dependencies=[Depends(require_csrf)]
+    )
     async def submit(request: Request):
         result = SyntheticProfile.validate(
             await request.form(), **form_options(request, "/form")
@@ -287,7 +305,9 @@ def test_post_without_or_with_wrong_token_is_403():
     forms.get("/form")
     assert forms.post("/form", data={"headline": "Synthetic"}).status_code == 403
     assert (
-        forms.post("/form", data={"csrf_token": "forged", "headline": "Synthetic"}).status_code
+        forms.post(
+            "/form", data={"csrf_token": "forged", "headline": "Synthetic"}
+        ).status_code
         == 403
     )
 
