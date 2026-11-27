@@ -13,9 +13,11 @@ from typing import Optional
 
 from loguru import logger  # For logging
 from pydantic import (  # For validating data
+    BaseModel,
     ConfigDict,
     Field,
     SecretStr,
+    field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -47,6 +49,13 @@ _MIN_SESSION_SECRET_KEY_LENGTH = 32
 # pydantic-settings warns on every start about a missing one.
 _SECRETS_DIR = os.environ.get("SECRETS_DIR", "/run/secrets")
 SECRETS_DIR = _SECRETS_DIR if os.path.isdir(_SECRETS_DIR) else None
+
+
+class ModelPrice(BaseModel):
+    """A model's price in USD per million tokens (from OpenAI's pricing page)."""
+
+    input_per_mtok: float = Field(ge=0)
+    output_per_mtok: float = Field(ge=0)
 
 
 class SameSiteEnum(str, Enum):
@@ -191,6 +200,35 @@ class Settings(BaseSettings):
     career_enabled: bool = False
     career_ai_enabled: bool = False
     career_search_enabled: bool = False
+    # One model per career job, separate from Notes' openai_model. No
+    # defaults: an unset model means that job never calls the API.
+    career_qualification_model: Optional[str] = None
+    career_extraction_model: Optional[str] = None
+    career_triage_model: Optional[str] = None
+    career_discovery_model: Optional[str] = None
+    # Prices per model, as JSON: {"model-id": {"input_per_mtok": 1.25,
+    # "output_per_mtok": 10.0}}. A model without a price is refused, never
+    # called: the spend caps can't be enforced without one.
+    career_model_prices: dict[str, ModelPrice] = Field(default_factory=dict)
+    # Site-wide caps on career AI spend (USD), the admin included.
+    career_monthly_ai_budget_usd: float = Field(30.0, ge=0)
+    career_daily_ai_budget_usd: float = Field(3.0, ge=0)
+    career_max_output_tokens: int = Field(4000, ge=256, le=32000)
+
+    @field_validator(
+        "career_qualification_model",
+        "career_extraction_model",
+        "career_triage_model",
+        "career_discovery_model",
+        mode="before",
+    )
+    @classmethod
+    def blank_model_is_unset(cls, value):
+        # The env templates ship CAREER_*_MODEL= empty; that means "no model",
+        # not a model called "".
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @model_validator(mode="before")
     @classmethod

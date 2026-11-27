@@ -177,7 +177,13 @@ kind.
   reduced to plain-text paragraphs (`functions/career/job_text.py`); external
   HTML is never stored or rendered. Dedup is by deterministic identity only
   (`opportunity_service.py` docstring); same title + employer is just a
-  "possible duplicate" note.
+  "possible duplicate" note. **Every paid model call in the career module
+  goes through `functions/career/spend.py`** (`reserve()` before, `settle()`
+  or `release()` after): it enforces CAREER_AI_ENABLED, per-user pause and
+  cap, and the site's daily/monthly caps. Each career job has its own
+  `CAREER_*_MODEL` setting (Notes keeps `OPENAI_MODEL`), and a model without
+  a `CAREER_MODEL_PRICES` entry is refused. Fit, eligibility and priority are
+  deterministic (`functions/career/scoring.py`); the model only rates evidence.
 
 All of `notes.py`/`web_links.py`/the write endpoints in `about.py` require
 `Depends(check_login)`
@@ -191,7 +197,8 @@ agnostic to how the session was populated.
   `AboutPage`, `AboutImages`, and the career tables `CareerProfiles`,
   `CareerProfileVersions`, `CareerPolicies`, `CareerPolicyVersions`,
   `CareerResumes`, `CareerCompanies`, `CareerOpportunities`,
-  `CareerOpportunitySources`, `CareerJobSnapshots`). Notes'
+  `CareerOpportunitySources`, `CareerJobSnapshots`, `CareerAccounts`,
+  `CareerUsageLedger`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`

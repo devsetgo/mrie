@@ -640,3 +640,48 @@ class CareerJobSnapshots(schema_base, async_db.Base):
     paragraphs_json = Column(JSON, nullable=False)  # [{"id": "j1", "text": ...}]
     truncated = Column(Boolean, nullable=False, default=False)
     captured_at = Column(DateTime, nullable=False, index=True)
+
+
+class CareerAccounts(schema_base, async_db.Base):
+    """
+    Per-user career controls the admin sets (E0_ASSESSMENT.md section 10).
+    No row means the defaults: not paused, the site's monthly cap.
+    """
+
+    __tablename__ = "career_accounts"
+    __table_args__ = {"comment": "Per-user career AI pause and budget"}
+
+    user_id = Column(
+        String, ForeignKey(USERS_PKID_FK), nullable=False, unique=True, index=True
+    )
+    ai_paused = Column(Boolean, nullable=False, default=False)
+    search_paused = Column(Boolean, nullable=False, default=False)
+    # Micro-dollars (1e-6 USD); None = the site's monthly cap.
+    monthly_ai_budget_micros = Column(Integer, nullable=True)
+    paused_at = Column(DateTime, nullable=True)
+    paused_reason = Column(String(300), nullable=True)  # the admin's own note
+
+
+class CareerUsageLedger(schema_base, async_db.Base):
+    """
+    One row per paid model call: reserved before the call, settled after.
+    Usage only (who, when, what kind of call, model, tokens, cost); no
+    free-text column, so it can't hold job or profile content.
+    """
+
+    __tablename__ = "career_usage_ledger"
+    __table_args__ = {"comment": "Career AI spend: reservations and actual usage"}
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    operation = Column(String(30), nullable=False)  # qualification, extraction, ...
+    model = Column(String(100), nullable=False)
+    # Micro-dollars (1e-6 USD): one call costs a fraction of a cent.
+    reserved_micros = Column(Integer, nullable=False)
+    actual_micros = Column(Integer, nullable=True)
+    input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    # reserved -> settled (call made) | released (call not made or no usage)
+    status = Column(String(20), nullable=False, default="reserved", index=True)
+    error_code = Column(String(50), nullable=True)
+    reserved_at = Column(DateTime, nullable=False, index=True)
+    settled_at = Column(DateTime, nullable=True)

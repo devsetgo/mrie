@@ -42,7 +42,9 @@ def canonical_url(raw: object) -> str | None:
         return None
     scheme = parts.scheme.lower()
     port = parts.port
-    netloc = host if port in (None, 80 if scheme == "http" else 443) else f"{host}:{port}"
+    netloc = (
+        host if port in (None, 80 if scheme == "http" else 443) else f"{host}:{port}"
+    )
     # ;jsessionid=... path parameters are session state too.
     path = re.sub(r";jsessionid=[^/?#]*", "", parts.path, flags=re.IGNORECASE) or "/"
     query = [

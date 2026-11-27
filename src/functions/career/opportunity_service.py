@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from loguru import logger
-from sqlalchemy import Select, update
+from sqlalchemy import Select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
@@ -467,7 +467,9 @@ class OpportunityDetail:
     possible_duplicates: list[OpportunityRow]
 
 
-async def get_opportunity(user_id: str, opportunity_id: str) -> OpportunityDetail | None:
+async def get_opportunity(
+    user_id: str, opportunity_id: str
+) -> OpportunityDetail | None:
     async with async_db.get_db_session() as session:
         found = (
             await session.execute(
@@ -524,7 +526,9 @@ async def get_opportunity(user_id: str, opportunity_id: str) -> OpportunityDetai
     # One source row per identity key: show each distinct way it was found once.
     distinct = {}
     for s in sources:
-        distinct.setdefault((s.source_type, s.source_label, s.canonical_url), SourceRow(*s))
+        distinct.setdefault(
+            (s.source_type, s.source_label, s.canonical_url), SourceRow(*s)
+        )
     return OpportunityDetail(
         row=row,
         sources=list(distinct.values()),

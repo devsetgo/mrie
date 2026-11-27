@@ -185,7 +185,7 @@ def parse_job_posting(json_ld_blocks: list[str]) -> JobPostingData | None:
     for raw in json_ld_blocks:
         try:
             node = _job_posting(json.loads(raw))
-        except (ValueError, RecursionError):
+        except ValueError, RecursionError:
             continue
         if not node:
             continue
@@ -196,7 +196,9 @@ def parse_job_posting(json_ld_blocks: list[str]) -> JobPostingData | None:
         location_type = _first(node.get("jobLocationType"))
         return JobPostingData(
             title=_text_of(node.get("title")),
-            company=_text_of(org.get("name")) if isinstance(org, dict) else _text_of(org),
+            company=_text_of(org.get("name"))
+            if isinstance(org, dict)
+            else _text_of(org),
             date_posted=_text_of(node.get("datePosted")),
             location=_posting_location(node),
             remote=isinstance(location_type, str)

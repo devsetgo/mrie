@@ -317,3 +317,38 @@ Invited users are told the admin can see their usage, cost and these counts, and
   unknown fields (title, employer, description).
 - **Not yet**: the assessment queue (E2b), filters, pagination and review actions (E3a), editing
   known fields, salary parsing, and fuzzy-match merge.
+
+## 15. E2b decisions and E2b-1 as built (2026-11-27)
+
+**Owner decisions:** about $30/month for career AI. Models are chosen per job, separately from
+Notes (`OPENAI_MODEL` stays as it is). Suggested from the owner's model list, to confirm against
+prices: qualification and extraction **gpt-6.2-sol**, triage **gpt-6-luna**, discovery decided
+in E5 (it needs the web-search tool), gpt-6.2-astra only for on-demand research.
+
+E2b is split into two commits. **E2b-1** (this one):
+
+- **Settings**: `CAREER_QUALIFICATION_MODEL`, `CAREER_EXTRACTION_MODEL`, `CAREER_TRIAGE_MODEL`
+  and `CAREER_DISCOVERY_MODEL` (blank = unset; no defaults); `CAREER_MODEL_PRICES` (JSON, USD per
+  million tokens per model, which the owner fills in from the pricing page); `CAREER_MONTHLY_AI_BUDGET_USD=30`,
+  `CAREER_DAILY_AI_BUDGET_USD=3`, `CAREER_MAX_OUTPUT_TOKENS=4000`.
+- **Spend gate** `spend.py` (section 10): refuses without writing when AI is off, there's no model
+  or price, or the user is paused (never the admin). Otherwise one `INSERT … SELECT … WHERE`
+  reserves only if the user's monthly cap and the site's daily and monthly caps all hold. A single
+  write statement runs under SQLite's write lock, so concurrent calls can't overspend. A
+  reservation assumes the full output limit; `settle()` records the actual cost and `release()`
+  frees it. Amounts are **micro-dollars**, not cents: one call costs a fraction of a cent.
+- **Tables** `career_accounts` (pause flags, a per-user cap, the admin's note) and
+  `career_usage_ledger` (usage only, no free text). Migration `9ec6273af91e`.
+- **Output schema** `qualification_schema.py` (spec 10.3): strict, bounded, six dimensions.
+  `evidence_problems()` rejects any answer citing an ID it wasn't given, rating without
+  evidence, or suggesting an unapproved résumé. Deviation: `education.candidate_meets`.
+- **Scoring** `scoring.py` (spec 11): fit/coverage with half-up rounding (reproduces the spec
+  example: 95 fit, 80 coverage); eligibility, where only explicit policy rules are barriers
+  (excluded employer, a work mode ruled out, a degree rule set to exclude, sponsorship needed
+  where it isn't offered); the model's "not met" and every unknown are a review. Priority tiers
+  are high / high_investigate / review / low / excluded. **Not yet applied:** geography and
+  compensation (they need location and salary parsing).
+
+**E2b-2** (next): work items, assessments, the prompt v1 file, the qualification run through
+`spend.reserve()` (mocked in tests; `CAREER_AI_ENABLED` stays off), and assessments on the
+opportunity page.
