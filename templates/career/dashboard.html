@@ -3,6 +3,29 @@
 {% block page_head_title %}Career{% endblock %}
 {% block page_breadcrumb %} Career{% endblock %}
 {% block body %}
+{% if alerts %}
+<div class="card mb-3 border-success">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span><i class="fa-solid fa-bell fa-fw me-1"></i>New high-priority matches</span>
+    <form method="post" action="/career/alerts/read">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-link btn-sm p-0">Mark all read</button>
+    </form>
+  </div>
+  <ul class="list-group list-group-flush">
+    {% for a in alerts %}
+    <li class="list-group-item d-flex justify-content-between align-items-center">
+      <a href="/career/opportunities/{{ a.opportunity_id }}">{{ a.title }}</a>
+      <form method="post" action="/career/alerts/read">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="alert_id" value="{{ a.pkid }}">
+        <button type="submit" class="btn btn-link btn-sm p-0">Mark read</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
 {% for kind, state in documents %}
 <div class="card mb-3">
   <div class="card-body">
@@ -41,6 +64,8 @@
     <p class="card-text">No postings yet. Only you can see what you add.</p>
     {% endif %}
     <a class="btn btn-primary btn-sm" href="/career/opportunities/new">Add a posting</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/career/opportunities?view=high">High priority</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/career/opportunities?view=shortlisted">Shortlist</a>
     <ul class="list-unstyled small text-muted mb-0">
       <li><i class="fa-solid fa-robot fa-fw me-1"></i>AI analysis: {{ 'on' if ai_enabled else 'off' }}</li>
       <li><i class="fa-solid fa-magnifying-glass fa-fw me-1"></i>Scheduled search: {{ 'on' if search_enabled else 'off' }}</li>

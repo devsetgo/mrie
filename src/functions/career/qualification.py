@@ -80,7 +80,9 @@ class Envelope:
 def _profile_facts(profile: CareerProfileV1) -> list[dict]:
     facts = []
     for role in profile.employment:
-        context = f"{role.title}, {role.employer} ({role.start} to {role.end or 'present'})"
+        context = (
+            f"{role.title}, {role.employer} ({role.start} to {role.end or 'present'})"
+        )
         if role.responsibilities:
             facts.append(
                 {
@@ -197,7 +199,9 @@ class ModelAnswer:
     output_tokens: int
 
 
-async def call_model(model: str, envelope: Envelope, max_output_tokens: int) -> ModelAnswer:
+async def call_model(
+    model: str, envelope: Envelope, max_output_tokens: int
+) -> ModelAnswer:
     """
     One Responses API call with a strict JSON schema, no tools, store=False.
     Raises openai errors as they come (the caller retries) and

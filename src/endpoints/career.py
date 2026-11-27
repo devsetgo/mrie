@@ -42,6 +42,7 @@ from ..functions.career import (
     policy_forms,
     profile_forms,
     resume_service,
+    review_service,
     work_queue,
 )
 from ..functions.career.forms import form_options
@@ -198,6 +199,8 @@ async def career_dashboard(
             "opportunities": await opportunity_service.list_opportunities(
                 career_user.user_id, limit=5
             ),
+            "alerts": await review_service.unread_alerts(career_user.user_id),
+            "csrf_token": issue_csrf_token(request),
             "resumes": [
                 r
                 for r in await resume_service.list_resumes(career_user.user_id)
@@ -595,6 +598,12 @@ async def resume_action(
 OPPORTUNITIES_URL = "/career/opportunities"
 OPPORTUNITY_MESSAGES = {
     "added": ("success", "Saved."),
+    "r_done": ("success", "Decision saved."),
+    "r_unchanged": ("info", "It was already in that state."),
+    "r_reason_required": (
+        "warning",
+        "Give a reason to dismiss it: it helps tune the search.",
+    ),
     **{
         f"q_{result.value}": ("info", text)
         for result, text in work_queue.QUEUE_MESSAGES.items()
@@ -695,16 +704,52 @@ def _opportunity_page(request: Request, template: str, **context):
     )
 
 
+async def _list_context(request: Request, user_id: str, **params) -> dict:
+    filters = opportunity_service.ListFilters.parse(**params)
+    return {
+        "page": await opportunity_service.list_page(user_id, filters),
+        "views": opportunity_service.VIEWS,
+        "work_modes": opportunity_service.WORK_MODES,
+        "companies": await opportunity_service.companies(user_id),
+        "review_labels": review_service.STATE_LABELS,
+    }
+
+
 @router.get("/opportunities", response_class=HTMLResponse)
 async def opportunities_list(
-    request: Request, career_user: ModuleUser = Depends(require_career)
+    request: Request,
+    view: str | None = None,
+    mode: str | None = None,
+    min_fit: str | None = None,
+    company: str | None = None,
+    page: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
 ):
-    return _opportunity_page(
-        request,
-        "opportunities.html",
-        opportunities=await opportunity_service.list_opportunities(career_user.user_id),
-        scores=await work_queue.latest_scores(career_user.user_id),
-    )
+    # Filters are GET parameters with no free text (opaque IDs and fixed
+    # values only): the access log records full URLs.
+    context = await _list_context(
+        request, career_user.user_id,
+        view=view, mode=mode, min_fit=min_fit, company=company, page=page,
+    )  # fmt: skip
+    return _opportunity_page(request, "opportunities.html", **context)
+
+
+@router.get("/opportunities/fragment", response_class=HTMLResponse)
+async def opportunities_fragment(
+    request: Request,
+    view: str | None = None,
+    mode: str | None = None,
+    min_fit: str | None = None,
+    company: str | None = None,
+    page: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    """The table and pager only, swapped in by htmx. Never linked to directly."""
+    context = await _list_context(
+        request, career_user.user_id,
+        view=view, mode=mode, min_fit=min_fit, company=company, page=page,
+    )  # fmt: skip
+    return _opportunity_page(request, "_opportunity_rows.html", **context)
 
 
 NEW_OPPORTUNITY_URL = f"{OPPORTUNITIES_URL}/new"
@@ -777,6 +822,10 @@ async def opportunity_detail(
         ),
         csrf_token=issue_csrf_token(request),
         dimension_labels={k: v[0] for k, v in FIT_DIMENSIONS.items()},
+        review_labels=review_service.STATE_LABELS,
+        history=await review_service.review_history(
+            career_user.user_id, opportunity_id
+        ),
     )
 
 
@@ -810,6 +859,9 @@ async def opportunity_add_description(
             assessment=None,
             waiting=None,
             csrf_token=issue_csrf_token(request),
+            dimension_labels={},
+            review_labels=review_service.STATE_LABELS,
+            history=[],
         )
     data = result.data
     text = (data.get("description") or "").strip()
@@ -874,3 +926,40 @@ def _waiting_reason(status) -> str | None:
     if status.state == "retry_wait":
         return "The last attempt failed; it will be retried."
     return "Waiting to be assessed."
+
+
+@router.post(
+    "/opportunities/{opportunity_id}/review", dependencies=[Depends(require_csrf)]
+)
+async def opportunity_review(
+    request: Request,
+    opportunity_id: str,
+    career_user: ModuleUser = Depends(require_career),
+):
+    """Shortlist, mark reviewed, dismiss (reason required) or reopen."""
+    form = await request.form()
+    action, reason = form.get("action"), form.get("reason")
+    result = await review_service.set_review(
+        career_user.user_id,
+        opportunity_id,
+        action if isinstance(action, str) else "",
+        reason if isinstance(reason, str) else None,
+    )
+    if result is review_service.ReviewResult.NOT_FOUND:
+        raise HTTPException(status_code=404)
+    if result is review_service.ReviewResult.BAD_ACTION:
+        raise HTTPException(status_code=400, detail="Unknown review action.")
+    return _see_other(f"{OPPORTUNITIES_URL}/{opportunity_id}?msg=r_{result.value}")
+
+
+@router.post("/alerts/read", dependencies=[Depends(require_csrf)])
+async def alerts_read(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    """Marks one alert read (alert_id in the form), or all of them."""
+    alert_id = (await request.form()).get("alert_id")
+    await review_service.mark_alert_read(
+        career_user.user_id,
+        alert_id if isinstance(alert_id, str) and alert_id else None,
+    )
+    return _see_other("/career")

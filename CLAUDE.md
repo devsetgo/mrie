@@ -201,7 +201,8 @@ agnostic to how the session was populated.
   `CareerProfileVersions`, `CareerPolicies`, `CareerPolicyVersions`,
   `CareerResumes`, `CareerCompanies`, `CareerOpportunities`,
   `CareerOpportunitySources`, `CareerJobSnapshots`, `CareerAccounts`,
-  `CareerUsageLedger`, `CareerWorkItems`, `CareerAssessments`). Notes'
+  `CareerUsageLedger`, `CareerWorkItems`, `CareerAssessments`, `CareerEvents`,
+  `CareerNotificationOutbox`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`

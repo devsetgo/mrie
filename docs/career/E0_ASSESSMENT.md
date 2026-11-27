@@ -82,7 +82,7 @@ passkey login with CSP enforced locally.
 | **E2a** Opportunity import ✓ (section 14) | `career_companies`, `career_opportunities`, `career_opportunity_sources`, `career_job_snapshots`. Manual paste/URL import via `page_fetch` (guarded). Normalization, paragraph evidence IDs, URL canonicalization, identity precedence (a)–(c) with upsert. Incomplete state on fetch failure | 1 | FR-04; AC-08, 09, 10, 13, 21 |
 | **E2b** Qualification ✓ (sections 15–16) | `career_work_items`, `career_assessments`. Output Pydantic schema (strict, `extra='forbid'`), prompt v1 in repo, `responses.parse` behind `CAREER_AI_ENABLED`. Evidence-ID validation, deterministic eligibility, fit/coverage formula, priority tiers. Best-effort immediate run after commit; work item stays pending if it fails. **`career_usage_ledger`, `career_accounts` and the `reserve()` spend gate (section 10)**: no paid call without a ledger row. All tests mock the client | 1 | FR-05; AC-15–20, 38, 39 |
 | **E2c** Profile AI import | Optional structured extraction of a résumé into a draft (facts tagged `imported`) | none | FR-02; AC-05 |
-| **E3a** Review + dashboard | Opportunity list/filters/fragment pagination, detail page with evidence, shortlist/dismiss/reopen with reason, career outbox rows shown on dashboard | 1 (outbox) | FR-06; AC-12, 40 |
+| **E3a** Review + dashboard ✓ (section 17) | Opportunity list/filters/fragment pagination, detail page with evidence, shortlist/dismiss/reopen with reason, career outbox rows shown on dashboard | 1 (outbox) | FR-06; AC-12, 40 |
 | **E3b** Applications | `career_applications`, `career_events`. Record application (exact résumé version), stage transitions with events, follow-up dates | 1 | FR-07; AC-26, 37 |
 | **E3c** Export + release A | JSON export (in memory, authenticated, no-store). Docs (`CLAUDE.md` career section, `PROJECT_STATUS.md`). File-DB upgrade test on a copy | none | FR-16 core; AC-33, 35, 36 |
 
@@ -387,3 +387,24 @@ opportunity page.
   cited paragraphs, requirements, strengths, concerns, questions to ask, and a note when the
   assessment predates the current profile, policy or posting text. The list shows priority and
   fit.
+
+## 17. E3a as built (2026-11-27)
+
+- **Tables** `career_events` (append-only history with `event_at` separate from when it was
+  recorded, details encrypted; E3b adds `application_id` rows) and `career_notification_outbox`
+  (`unique(user_id, channel, dedupe_key)`, no text column). Migration `b822973b43e1`.
+- **Review decisions**: shortlist, mark reviewed, dismiss (a reason is required; it helps tune the
+  search) and reopen. Each change is one transaction: the state change plus an event. The decision
+  is separate from availability and from the assessment. Re-importing or re-assessing never
+  changes it (AC-40).
+- **List**: tabs Active / New / High priority / To review / Shortlisted / Incomplete / Dismissed.
+  Filters: work mode, minimum fit, and an employer picked by opaque ID. **No free-text filter**:
+  the access log records full URLs, so an employer name or search words would end up in the logs.
+  Sorted by priority (high, high-investigate, review, not yet assessed, low, excluded), then first
+  seen, then ID. 25 per page, with htmx paging through `/career/opportunities/fragment` (a bare
+  fragment, never linked directly). Nothing is hidden for being old.
+- **Alerts** (in-app only): a job assessed high or high-investigate gets one alert per posting
+  text (dedupe opportunity + snapshot), created in the same transaction as the assessment, and
+  none while it's dismissed. The dashboard lists unread ones, with Mark read and Mark all read.
+  External delivery, digests and quiet hours are E7.
+- **Not yet**: merge/unmerge, availability (open/closed) tracking (needs E6 feeds), salary display.

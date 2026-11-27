@@ -3,37 +3,46 @@
 {% block page_head_title %}Opportunities{% endblock %}
 {% block page_breadcrumb %} <a href="/career">Career</a> / Opportunities{% endblock %}
 {% block body %}
-<div class="d-flex mb-3">
+{% set f = page.filters %}
+<div class="d-flex flex-wrap gap-2 mb-3">
   <a class="btn btn-primary" href="/career/opportunities/new"><i class="fa-solid fa-plus fa-fw me-1"></i>Add a posting</a>
 </div>
-<div class="card">
-  {% if opportunities %}
-  <div class="table-responsive">
-    <table class="table table-sm align-middle mb-0">
-      <thead>
-        <tr><th scope="col">Role</th><th scope="col">Employer</th><th scope="col">Priority</th><th scope="col">Fit / coverage</th><th scope="col">Location</th><th scope="col">Posted</th><th scope="col">First seen (UTC)</th></tr>
-      </thead>
-      <tbody>
-        {% for o in opportunities %}
-        <tr>
-          <td>
-            <a href="/career/opportunities/{{ o.pkid }}">{{ o.title }}</a>
-            {% if o.completeness != 'complete' %}<span class="badge bg-warning text-dark">incomplete</span>{% endif %}
-          </td>
-          <td>{{ o.company or ('confidential' if o.company_confidential else '—') }}</td>
-          {% set sc = scores.get(o.pkid) %}
-          <td>{{ sc.priority.replace('_', ', ') if sc else '' }}</td>
-          <td>{% if sc %}{{ sc.fit if sc.fit is not none else '—' }} / {{ sc.coverage }}%{% endif %}</td>
-          <td>{{ o.location_text or '' }}{% if o.remote_mode != 'unknown' %} ({{ o.remote_mode }}){% endif %}</td>
-          <td>{{ o.posted_at.strftime('%Y-%m-%d') if o.posted_at else 'unknown' }}</td>
-          <td>{{ o.first_seen_at.strftime('%Y-%m-%d') }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+
+<ul class="nav nav-tabs mb-3">
+  {% for key, label in views.items() %}
+  <li class="nav-item">
+    <a class="nav-link{{ ' active' if f.view == key else '' }}"{% if f.view == key %} aria-current="page"{% endif %} href="/career/opportunities?{{ f.query(view=key, page=1) }}">{{ label }}</a>
+  </li>
+  {% endfor %}
+</ul>
+
+<form method="get" action="/career/opportunities" class="row g-2 align-items-end mb-3">
+  <input type="hidden" name="view" value="{{ f.view }}">
+  <div class="col-auto">
+    <label class="form-label small" for="filter-mode">Work mode</label>
+    <select class="form-select form-select-sm" id="filter-mode" name="mode">
+      <option value="">Any</option>
+      {% for m in work_modes %}<option value="{{ m }}"{{ ' selected' if f.work_mode == m else '' }}>{{ m }}</option>{% endfor %}
+    </select>
   </div>
-  {% else %}
-  <div class="card-body"><p class="mb-0">No postings yet. Add one by URL or by pasting its description.</p></div>
-  {% endif %}
+  <div class="col-auto">
+    <label class="form-label small" for="filter-fit">Minimum fit</label>
+    <select class="form-select form-select-sm" id="filter-fit" name="min_fit">
+      <option value="">Any</option>
+      {% for v in (50, 60, 70, 80, 85, 90) %}<option value="{{ v }}"{{ ' selected' if f.min_fit == v else '' }}>{{ v }}+</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-auto">
+    <label class="form-label small" for="filter-company">Employer</label>
+    <select class="form-select form-select-sm" id="filter-company" name="company">
+      <option value="">Any</option>
+      {% for pkid, name in companies %}<option value="{{ pkid }}"{{ ' selected' if f.company_id == pkid else '' }}>{{ name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-auto"><button type="submit" class="btn btn-outline-secondary btn-sm">Filter</button></div>
+</form>
+
+<div id="opportunity-rows">
+  {% include "career/_opportunity_rows.html" %}
 </div>
 {% endblock %}

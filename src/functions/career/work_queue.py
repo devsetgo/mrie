@@ -68,6 +68,7 @@ from .qualification_schema import (
     QualificationOutput,
     evidence_problems,
 )
+from .review_service import alert_high_priority
 from .scoring import FORMULA_VERSION, eligibility, fit_score, priority
 
 KIND_QUALIFY = "qualify"
@@ -153,7 +154,12 @@ async def enqueue_qualification(
             return QueueResult.INCOMPLETE, None
 
         key = _key(
-            snapshot.pkid, profile[0], policy[0], PROMPT_VERSION, SCHEMA_VERSION, FORMULA_VERSION
+            snapshot.pkid,
+            profile[0],
+            policy[0],
+            PROMPT_VERSION,
+            SCHEMA_VERSION,
+            FORMULA_VERSION,
         )
         now = _now()
         inserted = await session.execute(
@@ -173,7 +179,9 @@ async def enqueue_qualification(
                 available_at=now,
                 attempt_count=0,
             )
-            .on_conflict_do_nothing(index_elements=["user_id", "kind", "idempotency_key"])
+            .on_conflict_do_nothing(
+                index_elements=["user_id", "kind", "idempotency_key"]
+            )
         )
         item = (
             await session.execute(
@@ -265,7 +273,9 @@ async def _retry_later(user_id: str, item_id: str, token: str, error_code: str) 
             )
         ).scalar_one()
     if attempts >= MAX_ATTEMPTS:
-        await _finish(user_id, item_id, token, state="dead_letter", last_error_code=error_code)
+        await _finish(
+            user_id, item_id, token, state="dead_letter", last_error_code=error_code
+        )
     else:
         await _finish(
             user_id,
@@ -305,7 +315,9 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
             )
         ).scalar_one_or_none()
     if None in (profile, policy, detail, snapshot):
-        await _finish(uid, item_id, token, state="dead_letter", last_error_code="inputs_gone")
+        await _finish(
+            uid, item_id, token, state="dead_letter", last_error_code="inputs_gone"
+        )
         return RunResult.INPUTS_GONE
 
     resumes = [
@@ -317,7 +329,8 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
     envelope = build_envelope(
         job={
             "title": row.title,
-            "company": row.company or ("confidential" if row.company_confidential else None),
+            "company": row.company
+            or ("confidential" if row.company_confidential else None),
             "location": row.location_text,
             "work_mode": row.remote_mode,
             "requisition_id": row.requisition_id,
@@ -412,7 +425,9 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
                 candidate_fit=score.fit,
                 fit_coverage=score.coverage,
                 eligibility=elig.status,
-                encrypted_eligibility_reasons=encrypt_text(json.dumps(list(elig.reasons))),
+                encrypted_eligibility_reasons=encrypt_text(
+                    json.dumps(list(elig.reasons))
+                ),
                 priority=tier,
                 input_tokens=answer.input_tokens,
                 output_tokens=answer.output_tokens,
@@ -420,6 +435,10 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
                 key_version=1,
             )
             .on_conflict_do_nothing(index_elements=["user_id", "evaluation_key"])
+        )
+        # Same transaction: the alert exists exactly when the assessment does.
+        await alert_high_priority(
+            session, uid, payload["opportunity_id"], snapshot.pkid, tier
         )
         await session.commit()
     await _finish(uid, item_id, token, state="completed", last_error_code=None)
@@ -431,17 +450,21 @@ async def run_due_items(user: ModuleUser, limit: int = 3) -> None:
     now = _now()
     async with async_db.get_db_session() as session:
         ids = (
-            await session.execute(
-                Select(CareerWorkItems.pkid)
-                .where(
-                    CareerWorkItems.user_id == user.user_id,
-                    CareerWorkItems.state.in_(("pending", "retry_wait")),
-                    CareerWorkItems.available_at <= now,
+            (
+                await session.execute(
+                    Select(CareerWorkItems.pkid)
+                    .where(
+                        CareerWorkItems.user_id == user.user_id,
+                        CareerWorkItems.state.in_(("pending", "retry_wait")),
+                        CareerWorkItems.available_at <= now,
+                    )
+                    .order_by(CareerWorkItems.available_at)
+                    .limit(limit)
                 )
-                .order_by(CareerWorkItems.available_at)
-                .limit(limit)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     for item_id in ids:
         try:
             await run_item(user, item_id)
@@ -520,7 +543,9 @@ async def latest_assessment(user_id: str, opportunity_id: str) -> AssessmentView
         and row.policy_version_id == policy[0]
     )
     return AssessmentView(
-        output=QualificationOutput.model_validate_json(decrypt_text(row.encrypted_result)),
+        output=QualificationOutput.model_validate_json(
+            decrypt_text(row.encrypted_result)
+        ),
         fit=row.candidate_fit,
         coverage=row.fit_coverage,
         eligibility=row.eligibility,

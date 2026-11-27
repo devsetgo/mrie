@@ -762,3 +762,53 @@ class CareerAssessments(schema_base, async_db.Base):
     output_tokens = Column(Integer, nullable=True)
     cost_micros = Column(Integer, nullable=True)
     key_version = Column(Integer, nullable=False, default=1)
+
+
+class CareerEvents(schema_base, async_db.Base):
+    """
+    Append-only history: review decisions on an opportunity now, application
+    stages and interviews from E3b (application_id). Never updated or
+    deleted. Details are encrypted: a dismissal reason can be personal.
+    """
+
+    __tablename__ = "career_events"
+    __table_args__ = {"comment": "Career decision and application history"}
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    opportunity_id = Column(
+        String, ForeignKey("career_opportunities.pkid"), nullable=True, index=True
+    )
+    application_id = Column(String, nullable=True, index=True)
+    event_type = Column(String(30), nullable=False)
+    # When it happened (may be in the past for a recorded event), separate
+    # from date_created (when it was recorded).
+    event_at = Column(DateTime, nullable=False)
+    encrypted_details = Column(LargeBinary, nullable=True)
+    key_version = Column(Integer, nullable=False, default=1)
+
+
+class CareerNotificationOutbox(schema_base, async_db.Base):
+    """
+    Alerts to show or send (spec 13.1). In-app only for now: the dashboard
+    lists unread ones. dedupe_key makes the same alert for the same posting
+    text happen once. No text column: the page builds the wording from the
+    opportunity it links to.
+    """
+
+    __tablename__ = "career_notification_outbox"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "channel", "dedupe_key", name="uq_career_outbox_dedupe"
+        ),
+        {"comment": "Career alerts, deduplicated per user and channel"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    opportunity_id = Column(
+        String, ForeignKey("career_opportunities.pkid"), nullable=True, index=True
+    )
+    event_type = Column(String(30), nullable=False)  # high_priority, ...
+    channel = Column(String(20), nullable=False, default="in_app")
+    dedupe_key = Column(String(64), nullable=False)
+    state = Column(String(20), nullable=False, default="pending", index=True)
+    delivered_at = Column(DateTime, nullable=True)  # in_app: when marked read

@@ -496,7 +496,7 @@ def test_list_shows_priority_and_fit_over_coverage(approved, ai_on, fake):
     _add(approved)
     page = approved.get("/career/opportunities").text
     assert "95 / 80%" in page
-    assert "<td>high</td>" in page
+    assert "<td>High</td>" in page
 
 
 def test_old_assessment_is_marked_after_new_profile(approved, ai_on, fake):

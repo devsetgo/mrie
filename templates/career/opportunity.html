@@ -28,6 +28,42 @@
   </div>
 </div>
 
+<div class="card mb-4">
+  <div class="card-header">Your decision: <strong>{{ review_labels.get(o.review_state, o.review_state) }}</strong></div>
+  <div class="card-body">
+    <div class="d-flex flex-wrap gap-2 mb-2">
+      {% macro review(action, label, style) %}
+      <form method="post" action="/career/opportunities/{{ o.pkid }}/review">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="{{ action }}">
+        <button type="submit" class="btn btn-{{ style }} btn-sm">{{ label }}</button>
+      </form>
+      {% endmacro %}
+      {% if o.review_state != 'shortlisted' %}{{ review('shortlist', 'Shortlist', 'success') }}{% endif %}
+      {% if o.review_state not in ('reviewed', 'dismissed') %}{{ review('reviewed', 'Mark reviewed', 'outline-secondary') }}{% endif %}
+      {% if o.review_state != 'new' %}{{ review('reopen', 'Reopen', 'outline-primary') }}{% endif %}
+    </div>
+    {% if o.review_state != 'dismissed' %}
+    <form method="post" action="/career/opportunities/{{ o.pkid }}/review" class="row g-2 align-items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="dismiss">
+      <div class="col-sm-8">
+        <label class="form-label small" for="dismiss-reason">Dismiss, because</label>
+        <input class="form-control form-control-sm" id="dismiss-reason" name="reason" maxlength="500" required placeholder="e.g. scope too small, wrong industry">
+      </div>
+      <div class="col-sm-4"><button type="submit" class="btn btn-outline-danger btn-sm">Dismiss</button></div>
+    </form>
+    {% endif %}
+    {% if history %}
+    <ul class="small text-muted mt-3 mb-0">
+      {% for h in history %}
+      <li>{{ h.event_at.strftime('%Y-%m-%d %H:%M') }} UTC: {{ review_labels.get(h.from_state, h.from_state) }} → {{ review_labels.get(h.to_state, h.to_state) }}{% if h.reason %} ({{ h.reason }}){% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</div>
+
 {% set tier_style = {'high': 'success', 'high_investigate': 'success', 'review': 'warning', 'low': 'secondary', 'excluded': 'dark'} %}
 {% set tier_label = {'high': 'High priority', 'high_investigate': 'High priority, investigate', 'review': 'Review', 'low': 'Low', 'excluded': 'Excluded'} %}
 <div class="card mb-4">

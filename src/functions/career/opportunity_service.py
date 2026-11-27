@@ -28,14 +28,17 @@ import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from urllib.parse import urlencode
 
 from loguru import logger
-from sqlalchemy import Select
+from sqlalchemy import Select, and_, case, func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
 
 from ...db_init import async_db
 from ...db_tables import (
+    CareerAssessments,
     CareerCompanies,
     CareerJobSnapshots,
     CareerOpportunities,
@@ -537,3 +540,201 @@ async def get_opportunity(
         snapshot_captured_at=snapshot.captured_at if snapshot else None,
         possible_duplicates=duplicates,
     )
+
+
+# --- the review list (E3a) ------------------------------------------------------
+
+PAGE_SIZE = 25
+VIEWS = {
+    "active": "Active",
+    "new": "New",
+    "high": "High priority",
+    "review": "To review",
+    "shortlisted": "Shortlisted",
+    "incomplete": "Incomplete",
+    "dismissed": "Dismissed",
+}
+WORK_MODES = ("onsite", "hybrid", "remote", "unknown")
+# Sort order within a view (spec 11.4: priority, then first seen). Not yet
+# assessed sits between "review" and "low": it might be either.
+_PRIORITY_RANK = {
+    "high": 0,
+    "high_investigate": 1,
+    "review": 2,
+    "low": 4,
+    "excluded": 5,
+}
+_UNASSESSED_RANK = 3
+
+
+@dataclass(frozen=True)
+class ListFilters:
+    view: str = "active"
+    work_mode: str | None = None
+    min_fit: int | None = None
+    company_id: str | None = None
+    page: int = 1
+
+    @classmethod
+    def parse(cls, view=None, mode=None, min_fit=None, company=None, page=None):
+        """From query parameters; anything unexpected falls back to the default."""
+        try:
+            fit = int(min_fit) if min_fit not in (None, "") else None
+        except ValueError:
+            fit = None
+        try:
+            number = max(1, int(page or 1))
+        except ValueError:
+            number = 1
+        return cls(
+            view=view if view in VIEWS else "active",
+            work_mode=mode if mode in WORK_MODES else None,
+            min_fit=fit if fit is not None and 0 <= fit <= 100 else None,
+            company_id=company or None,
+            page=number,
+        )
+
+    def query(self, **changes) -> str:
+        """The query string for these filters, with some changed (for links)."""
+        values = {
+            "view": self.view,
+            "mode": self.work_mode,
+            "min_fit": self.min_fit,
+            "company": self.company_id,
+            "page": self.page,
+        } | changes
+        # Defaults (page 1, the active view) and empty filters are left out.
+        if values["page"] == 1:
+            values["page"] = None
+        if values["view"] == "active":
+            values["view"] = None
+        return urlencode({k: v for k, v in values.items() if v not in (None, "")})
+
+
+@dataclass(frozen=True)
+class ListRow:
+    pkid: str
+    title: str
+    company: str | None
+    company_confidential: bool
+    location_text: str | None
+    remote_mode: str
+    first_seen_at: datetime
+    posted_at: datetime | None
+    completeness: str
+    review_state: str
+    priority: str | None
+    fit: int | None
+    coverage: int | None
+
+
+@dataclass(frozen=True)
+class ListPage:
+    rows: list[ListRow]
+    total: int
+    filters: ListFilters
+
+    @property
+    def pages(self) -> int:
+        return max(1, -(-self.total // PAGE_SIZE))
+
+
+async def list_page(user_id: str, filters: ListFilters) -> ListPage:
+    newest = (
+        Select(
+            CareerAssessments.opportunity_id.label("opportunity_id"),
+            func.max(CareerAssessments.date_created).label("newest"),
+        )
+        .where(CareerAssessments.user_id == user_id)
+        .group_by(CareerAssessments.opportunity_id)
+        .subquery()
+    )
+    a = aliased(CareerAssessments)
+    rank = case(
+        *((a.priority == tier, value) for tier, value in _PRIORITY_RANK.items()),
+        else_=_UNASSESSED_RANK,
+    )
+    query = (
+        Select(
+            CareerOpportunities.pkid,
+            CareerOpportunities.title,
+            CareerCompanies.display_name,
+            CareerOpportunities.company_confidential,
+            CareerOpportunities.location_text,
+            CareerOpportunities.remote_mode,
+            CareerOpportunities.first_seen_at,
+            CareerOpportunities.posted_at,
+            CareerOpportunities.completeness,
+            CareerOpportunities.review_state,
+            a.priority,
+            a.candidate_fit,
+            a.fit_coverage,
+        )
+        .outerjoin(
+            CareerCompanies,
+            (CareerCompanies.pkid == CareerOpportunities.company_id)
+            & (CareerCompanies.user_id == user_id),
+        )
+        .outerjoin(newest, newest.c.opportunity_id == CareerOpportunities.pkid)
+        .outerjoin(
+            a,
+            and_(
+                a.opportunity_id == CareerOpportunities.pkid,
+                a.date_created == newest.c.newest,
+                a.user_id == user_id,
+            ),
+        )
+        .where(CareerOpportunities.user_id == user_id)
+    )
+    not_dismissed = CareerOpportunities.review_state != "dismissed"
+    view = filters.view
+    if view == "active":
+        query = query.where(not_dismissed)
+    elif view == "new":
+        query = query.where(CareerOpportunities.review_state == "new")
+    elif view == "high":
+        query = query.where(not_dismissed, a.priority.in_(("high", "high_investigate")))
+    elif view == "review":
+        query = query.where(not_dismissed, a.priority == "review")
+    elif view in ("shortlisted", "dismissed"):
+        query = query.where(CareerOpportunities.review_state == view)
+    elif view == "incomplete":
+        query = query.where(
+            not_dismissed, CareerOpportunities.completeness == "incomplete"
+        )
+    if filters.work_mode:
+        query = query.where(CareerOpportunities.remote_mode == filters.work_mode)
+    if filters.min_fit is not None:
+        query = query.where(a.candidate_fit >= filters.min_fit)
+    if filters.company_id:
+        query = query.where(CareerOpportunities.company_id == filters.company_id)
+
+    async with async_db.get_db_session() as session:
+        total = (
+            await session.execute(Select(func.count()).select_from(query.subquery()))
+        ).scalar_one()
+        rows = (
+            await session.execute(
+                query.order_by(
+                    rank,
+                    CareerOpportunities.first_seen_at.desc(),
+                    CareerOpportunities.pkid,  # stable tie-break
+                )
+                .limit(PAGE_SIZE)
+                .offset((filters.page - 1) * PAGE_SIZE)
+            )
+        ).all()
+    return ListPage([ListRow(*r) for r in rows], total, filters)
+
+
+async def companies(user_id: str) -> list[tuple[str, str]]:
+    """(pkid, name) of this user's employers, for the filter dropdown."""
+    async with async_db.get_db_session() as session:
+        rows = (
+            await session.execute(
+                Select(CareerCompanies.pkid, CareerCompanies.display_name)
+                .where(CareerCompanies.user_id == user_id)
+                .order_by(CareerCompanies.display_name)
+            )
+        ).all()
+    return [tuple(r) for r in rows]
