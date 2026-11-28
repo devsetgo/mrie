@@ -42,7 +42,7 @@ from ...db_init import async_db
 from ...db_tables import Users
 from ...settings import settings
 from ..module_access import ModuleUser, user_has_module
-from . import work_queue
+from . import source_service, work_queue
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -61,12 +61,15 @@ class PassReport:
     planned: int = 0
     results: Counter = field(default_factory=Counter)
     skipped_users: int = 0
+    # Why parts of the pass didn't run (e.g. "search off"); not results.
+    notes: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
         done = ", ".join(f"{k}={v}" for k, v in sorted(self.results.items())) or "none"
         return (
             f"career worker: exit={self.exit_code} {self.reason} planned={self.planned} "
             f"results=[{done}] skipped_users={self.skipped_users}"
+            + (f" notes=[{', '.join(self.notes)}]" if self.notes else "")
         ).strip()
 
 
@@ -143,7 +146,9 @@ async def _career_users(user_ids: set[str]) -> dict[str, ModuleUser]:
             .all()
         )
     return {
-        u.pkid: ModuleUser(user_id=u.pkid, is_admin=bool(u.is_admin), timezone=u.my_timezone)
+        u.pkid: ModuleUser(
+            user_id=u.pkid, is_admin=bool(u.is_admin), timezone=u.my_timezone
+        )
         for u in rows
         if user_has_module(u, "career")
     }
@@ -165,7 +170,9 @@ def _round_robin(pairs: list[tuple[str, str]], limit: int) -> list[tuple[str, st
     return order
 
 
-async def process_work(args: argparse.Namespace, report: PassReport, deadline: float) -> None:
+async def process_work(
+    args: argparse.Namespace, report: PassReport, deadline: float
+) -> None:
     # Look further than --max-items so round-robin has every user to pick from.
     due = await work_queue.due_item_ids(limit=args.max_items * 10)
     users = await _career_users({u for u, _ in due})
@@ -189,9 +196,46 @@ async def process_work(args: argparse.Namespace, report: PassReport, deadline: f
             report.results["error"] += 1
 
 
-async def process_sources(args: argparse.Namespace, report: PassReport, deadline: float) -> None:
-    """Scheduled job sources arrive in E4b; nothing to do until then."""
-    return None
+# A feed fetch has a 20-second timeout, then imports: leave room for both.
+_SOURCE_MARGIN_SECONDS = 60
+
+
+async def process_sources(
+    args: argparse.Namespace, report: PassReport, deadline: float
+) -> None:
+    """
+    Due job feeds, round-robin across users. Nothing runs while
+    CAREER_SEARCH_ENABLED is off or a user's search is paused (AC-27); manual
+    imports and assessments are unaffected by either.
+    """
+    if not settings.career_search_enabled:
+        report.notes.append("search off")
+        return
+    due = await source_service.due_source_ids(
+        limit=args.max_items * 10, source_id=args.source
+    )
+    owners = {u for u, _ in due}
+    users = await _career_users(owners)
+    paused = await source_service.search_paused_users(set(users))
+    report.skipped_users += len(owners - set(users)) + len(paused)
+    plan = _round_robin(
+        [(u, s) for u, s in due if u in users and u not in paused], args.max_items
+    )
+    report.planned += len(plan)
+    if args.dry_run:
+        return
+    for user_id, source_id in plan:
+        if deadline - time.monotonic() < _SOURCE_MARGIN_SECONDS:
+            report.results["stopped_at_deadline"] += 1
+            break
+        try:
+            outcome, _ = await source_service.run_source(
+                users[user_id], source_id, force=bool(args.source)
+            )
+            report.results[f"source_{outcome.value}"] += 1
+        except Exception:
+            logger.exception("career worker: a source failed unexpectedly")
+            report.results["error"] += 1
 
 
 async def run_pass(args: argparse.Namespace) -> PassReport:
@@ -207,10 +251,12 @@ async def run_pass(args: argparse.Namespace) -> PassReport:
         return report
     if args.dry_run:
         report.reason = "dry run"
-    if args.process in ("work", "all") and not args.source:
-        await process_work(args, report, deadline)
+    # Sources first: a feed run queues assessments that the work pass then
+    # runs in the same tick.
     if args.process in ("due", "all"):
         await process_sources(args, report, deadline)
+    if args.process in ("work", "all") and not args.source:
+        await process_work(args, report, deadline)
     return report
 
 

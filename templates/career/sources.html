@@ -1,0 +1,54 @@
+{% extends "base_app.html" %}
+{% block page_title %}Job sources{% endblock %}
+{% block page_head_title %}Job sources{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / Sources{% endblock %}
+{% block body %}
+{% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
+{% if blocked == 'run_off' %}
+<div class="alert alert-secondary">Scheduled search is switched off on this site (CAREER_SEARCH_ENABLED). Sources are kept but don't run. Adding jobs by hand still works.</div>
+{% elif blocked == 'run_paused' %}
+<div class="alert alert-secondary">Search is paused for your account. Adding jobs by hand still works.</div>
+{% endif %}
+<p class="text-muted">Employers' public job boards, checked on a schedule. Only jobs whose title or description matches your search policy's role titles or responsibilities are added and assessed, up to 25 new ones a run. The first run of a board is a baseline: its jobs are assessed but don't raise alerts.</p>
+
+<div class="card mb-4">
+  {% if sources %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th scope="col">Employer</th><th scope="col">Board</th><th scope="col">Status</th><th scope="col">Last run</th><th scope="col">Found last run</th><th scope="col"></th></tr></thead>
+      <tbody>
+        {% for s in sources %}
+        <tr{% if not s.enabled %} class="text-muted"{% endif %}>
+          <td>{{ s.company_name }}</td>
+          <td>{{ s.provider }}: <code>{{ s.board_key }}</code><br><span class="small">every {{ s.interval_minutes }} min</span></td>
+          <td>{{ status_labels.get(s.status, s.status) }}{% if not s.enabled %} (disabled){% endif %}</td>
+          <td class="small">{{ s.last_run_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if s.last_run_at else 'never' }}</td>
+          <td class="small">{% if s.last_counts %}{{ s.last_counts.get('fetched', 0) }} jobs, {{ s.last_counts.get('matched', 0) }} matched, {{ s.last_counts.get('new', 0) }} new{% endif %}</td>
+          <td>
+            <div class="d-flex flex-wrap gap-1">
+              {% macro act(name, label, style) %}
+              <form method="post" action="/career/sources/{{ s.pkid }}/{{ name }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-{{ style }} btn-sm">{{ label }}</button>
+              </form>
+              {% endmacro %}
+              {% if s.enabled %}{{ act('run', 'Run now', 'primary') }}{{ act('check', 'Check', 'outline-secondary') }}{{ act('disable', 'Disable', 'outline-secondary') }}{% else %}{{ act('enable', 'Enable', 'success') }}{% endif %}
+              {{ act('delete', 'Remove', 'outline-danger') }}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body"><p class="mb-0">No sources yet.</p></div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="card-header">Follow an employer's board</div>
+  {# Library output: it escapes every value it renders. #}
+  <div class="card-body">{{ form_html | safe }}</div>
+</div>
+{% endblock %}

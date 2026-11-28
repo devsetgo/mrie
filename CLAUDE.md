@@ -190,6 +190,10 @@ kind.
   Scheduled work runs only in the worker CLI
   (`python -m src.functions.career.worker`, started by the host timer in
   `deploy/`), never from app startup: two uvicorn workers would both run it.
+  Job feeds (`functions/career/source_service.py`, adapters in
+  `providers.py`) are fetched with `feed_fetch.fetch_feed()`: HTTPS on the
+  provider's allowlisted hosts only, through the same per-hop address
+  checks; a new provider is a new adapter there, never a scraper.
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 
@@ -207,7 +211,8 @@ agnostic to how the session was populated.
   `CareerResumes`, `CareerCompanies`, `CareerOpportunities`,
   `CareerOpportunitySources`, `CareerJobSnapshots`, `CareerAccounts`,
   `CareerUsageLedger`, `CareerWorkItems`, `CareerAssessments`, `CareerEvents`,
-  `CareerNotificationOutbox`, `CareerApplications`). Notes'
+  `CareerNotificationOutbox`, `CareerApplications`, `CareerSearchSources`,
+  `CareerSearchRuns`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`

@@ -103,7 +103,8 @@ To switch it off again, set `CAREER_AI_ENABLED=False` (stops all spending) or
 ### Scheduled worker (optional)
 
 Assessments run right after you add a job. The worker catches up on anything that was waiting
-(budget, a failed call, a restart), and later runs scheduled job searches. It's one bounded pass,
+(budget, a failed call, a restart), and checks the job boards you follow (Career → Sources)
+when `CAREER_SEARCH_ENABLED=True`. It's one bounded pass,
 started by the host every 5 minutes, never by the web app:
 
 ```sh

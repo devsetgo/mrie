@@ -309,12 +309,15 @@ def test_complete_import_queues_one_item_with_only_ids(approved):
     assert len(items) == 1
     item = items[0]
     assert item.kind == "qualify"
+    # IDs only, plus the baseline flag (E4b: a feed's first run doesn't alert).
     assert set(item.payload_json) == {
         "opportunity_id",
         "snapshot_id",
         "profile_version_id",
         "policy_version_id",
+        "alert",
     }
+    assert item.payload_json["alert"] is True  # a manual import always alerts
     assert item.payload_json["opportunity_id"] == opp
     blob = json.dumps(item.payload_json)
     assert "engineering" not in blob.lower() and "Example Co" not in blob

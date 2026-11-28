@@ -46,6 +46,7 @@ from ..functions.career import (
     profile_forms,
     resume_service,
     review_service,
+    source_service,
     work_queue,
 )
 from ..functions.career.forms import form_options
@@ -1358,3 +1359,159 @@ async def export_download(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# --- job sources ---------------------------------------------------------------
+
+SOURCES_URL = "/career/sources"
+SOURCE_MESSAGES = {
+    "added": ("success", "Added. It runs on the next worker pass, or press Run now."),
+    "duplicate": ("info", "You already follow that board."),
+    "enabled": ("success", "Enabled."),
+    "disabled": ("info", "Disabled. It won't run until you enable it."),
+    "run": ("success", "Running now. Reload in a minute to see what it found."),
+    "run_off": (
+        "warning",
+        "Scheduled search is switched off on this site, so it can't run.",
+    ),
+    "run_paused": ("warning", "Search is paused for your account."),
+    "deleted": ("info", "Removed. The jobs it found are kept."),
+    "check_failed": ("warning", "The board couldn't be read: {error}."),
+    "checked": (
+        "info",
+        "The board has {jobs} jobs; {matched} match your policy's keywords.",
+    ),
+}
+
+
+class SourceForm(FormModel):
+    provider: Literal["greenhouse"] = Field("greenhouse", title="Job board")
+    board_key: str = Field(
+        title="Board key",
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+        ui_help_text="The name in the employer's board URL: boards.greenhouse.io/<key>.",
+    )
+    company_name: str = Field(title="Employer", min_length=1, max_length=200)
+    interval_minutes: int = Field(60, title="Check every (minutes)", ge=30, le=1440)
+
+
+async def _search_blocked(user: ModuleUser) -> str | None:
+    if not settings.career_search_enabled:
+        return "run_off"
+    if user.user_id in await source_service.search_paused_users({user.user_id}):
+        return "run_paused"
+    return None
+
+
+@router.get("/sources", response_class=HTMLResponse)
+async def sources_page(
+    request: Request,
+    msg: str | None = None,
+    jobs: int | None = None,
+    matched: int | None = None,
+    error: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    message = SOURCE_MESSAGES.get(msg or "")
+    if message and "{" in message[1]:
+        # Only numbers and a fixed error code reach the text.
+        safe_error = error if error in source_service.CHECK_ERRORS else "unknown"
+        message = (
+            message[0],
+            message[1].format(jobs=jobs or 0, matched=matched or 0, error=safe_error),
+        )
+    form_html = await render_form_html_async(
+        SourceForm, **form_options(request, SOURCES_URL)
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="career/sources.html",
+        context={
+            "sources": await source_service.list_sources(career_user.user_id),
+            "status_labels": source_service.STATUS_LABELS,
+            "blocked": await _search_blocked(career_user),
+            "form_html": form_html,
+            "message": message,
+            "csrf_token": issue_csrf_token(request),
+        },
+    )
+
+
+@router.post("/sources", response_class=HTMLResponse, dependencies=CAREER_POST)
+async def sources_add(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    options = form_options(request, SOURCES_URL)
+    result = SourceForm.validate(await request.form(), **options)
+    if not result.is_valid:
+        return templates.TemplateResponse(
+            request=request,
+            name="career/sources.html",
+            context={
+                "sources": await source_service.list_sources(career_user.user_id),
+                "status_labels": source_service.STATUS_LABELS,
+                "blocked": await _search_blocked(career_user),
+                "form_html": await result.render_with_errors_async(),
+                "message": None,
+                "csrf_token": issue_csrf_token(request),
+            },
+        )
+    data = result.data
+    outcome, _ = await source_service.add_source(
+        career_user.user_id,
+        data["provider"],
+        data["board_key"],
+        data["company_name"],
+        data["interval_minutes"],
+    )
+    return _see_other(f"{SOURCES_URL}?msg={outcome.value}")
+
+
+async def _run_in_background(user: ModuleUser, source_id: str) -> None:
+    """Run now, then assess what it queued. Errors are logged, never raised."""
+    try:
+        await source_service.run_source(user, source_id, trigger="manual")
+        await work_queue.run_due_items(user, limit=5)
+    except Exception:
+        logger.exception("career source manual run failed")
+
+
+@router.post("/sources/{source_id}/{action}", dependencies=CAREER_POST)
+async def sources_action(
+    source_id: str,
+    action: str,
+    background: BackgroundTasks,
+    career_user: ModuleUser = Depends(require_career),
+):
+    uid = career_user.user_id
+    if action in ("enable", "disable"):
+        if not await source_service.set_enabled(uid, source_id, action == "enable"):
+            raise HTTPException(status_code=404)
+        return _see_other(f"{SOURCES_URL}?msg={action}d")
+    if action == "delete":
+        if not await source_service.delete_source(uid, source_id):
+            raise HTTPException(status_code=404)
+        return _see_other(f"{SOURCES_URL}?msg=deleted")
+    if action == "run":
+        blocked = await _search_blocked(career_user)
+        if blocked:
+            return _see_other(f"{SOURCES_URL}?msg={blocked}")
+        if not await source_service.make_due_now(uid, source_id):
+            raise HTTPException(status_code=404)
+        background.add_task(_run_in_background, career_user, source_id)
+        return _see_other(f"{SOURCES_URL}?msg=run")
+    if action == "check":
+        blocked = await _search_blocked(career_user)
+        if blocked:
+            return _see_other(f"{SOURCES_URL}?msg={blocked}")
+        result = await source_service.check_source(uid, source_id)
+        if not result["found"]:
+            raise HTTPException(status_code=404)
+        if not result["ok"]:
+            return _see_other(f"{SOURCES_URL}?msg=check_failed&error={result['error']}")
+        return _see_other(
+            f"{SOURCES_URL}?msg=checked&jobs={result['jobs']}&matched={result['matched']}"
+        )
+    raise HTTPException(status_code=404)

@@ -44,6 +44,8 @@ from ...db_tables import (
     CareerProfiles,
     CareerProfileVersions,
     CareerResumes,
+    CareerSearchRuns,
+    CareerSearchSources,
     CareerUsageLedger,
     CareerWorkItems,
 )
@@ -66,6 +68,8 @@ EXPORTED_TABLES = {
     "applications": CareerApplications,
     "events": CareerEvents,
     "ai_usage": CareerUsageLedger,
+    "search_sources": CareerSearchSources,
+    "search_runs": CareerSearchRuns,
 }
 NOT_EXPORTED = {CareerWorkItems, CareerNotificationOutbox, CareerAccounts}
 

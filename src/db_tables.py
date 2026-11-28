@@ -847,3 +847,60 @@ class CareerApplications(schema_base, async_db.Base):
     closed_at = Column(DateTime, nullable=True)
     revision = Column(Integer, nullable=False, default=1)
     key_version = Column(Integer, nullable=False, default=1)
+
+
+class CareerSearchSources(schema_base, async_db.Base):
+    """
+    A job feed one user follows, e.g. an employer's public Greenhouse board.
+    Claimed by the worker with a lease like work items; every write after
+    the claim checks lease_token. Configuration only, never credentials.
+    """
+
+    __tablename__ = "career_search_sources"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "provider", "board_key", name="uq_career_search_source"
+        ),
+        {"comment": "Job feeds a user follows"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    provider = Column(String(30), nullable=False)  # greenhouse
+    board_key = Column(String(100), nullable=False)
+    company_name = Column(String(200), nullable=False)
+    enabled = Column(Boolean, nullable=False, default=True)
+    interval_minutes = Column(Integer, nullable=False, default=60)
+    next_due_at = Column(DateTime, nullable=False, index=True)
+    backoff_until = Column(DateTime, nullable=True)
+    # ok, error, rate_limited, invalid (wrong board key), auth, new
+    status = Column(String(20), nullable=False, default="new")
+    last_error_code = Column(String(50), nullable=True)
+    consecutive_failures = Column(Integer, nullable=False, default=0)
+    last_run_at = Column(DateTime, nullable=True)
+    last_success_at = Column(DateTime, nullable=True)
+    # False until a successful run imports everything that matched (nothing
+    # deferred by the per-run cap). Until then the board's existing jobs are
+    # still being taken in, and raise no alerts.
+    baseline_done = Column(Boolean, nullable=False, default=False)
+    lease_token = Column(String(36), nullable=True)
+    lease_expires_at = Column(DateTime, nullable=True)
+
+
+class CareerSearchRuns(schema_base, async_db.Base):
+    """One fetch of one source: when, how it went, and counts (no job text)."""
+
+    __tablename__ = "career_search_runs"
+    __table_args__ = {"comment": "History of career job feed fetches"}
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    source_id = Column(
+        String, ForeignKey("career_search_sources.pkid"), nullable=False, index=True
+    )
+    trigger = Column(String(20), nullable=False)  # schedule, manual
+    started_at = Column(DateTime, nullable=False, index=True)
+    ended_at = Column(DateTime, nullable=True)
+    # running, succeeded, partial (some records unreadable), failed, abandoned
+    outcome = Column(String(20), nullable=False, default="running")
+    counts_json = Column(JSON, nullable=False, default=dict)
+    error_code = Column(String(50), nullable=True)
+    complete_snapshot = Column(Boolean, nullable=False, default=False)

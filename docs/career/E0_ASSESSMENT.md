@@ -467,4 +467,43 @@ opportunity page.
 - **Host timer**: `deploy/mrie-career-worker.service` and `.timer` (every 5 minutes, `flock`,
   `TimeoutStartSec=280`), plus a cron line, in `deploy/README.md`. Examples only; nothing
   installs them. Correctness doesn't rely on the lock: database leases make overlapping runs safe.
-- **Sources** (`--process due`) arrive in E4b.
+
+## 21. E4b as built (2026-11-28): job sources, starting with Greenhouse
+
+- **Tables** `career_search_sources` (one per user, provider and board key; a lease like work
+  items; status, failures, backoff, next due) and `career_search_runs` (when, outcome, counts and
+  error code only; no job text). Both are in the export. Migration `84502d2ad755`.
+- **Fetching** `feed_fetch.fetch_feed()`: HTTPS on the provider's allowlisted host only (every
+  redirect hop too), the per-hop public-address check and pinned connection from `page_fetch`,
+  JSON only, 15 MB and 20 seconds at most. It returns the status and Retry-After so errors can be
+  told apart.
+- **Greenhouse adapter** (`providers.py`): the public Job Board API, read-only. The board key is
+  validated as a path component. HTML-escaped content becomes plain paragraphs. `first_published`
+  is the posted date; `updated_at` never is (AC-13). A malformed record is quarantined
+  (`parse_errors`) and the rest kept. Its identity key equals the one a pasted
+  `boards.greenhouse.io/<board>/jobs/<id>` URL gets, so the same job from both routes is one
+  opportunity.
+- **A run**: claim with a 10-minute lease, record a run, fetch outside any transaction, then
+  triage. A job is imported only if its title *or* description mentions one of the approved
+  policy's role titles or responsibilities **as whole words** (never title-only; without keywords
+  everything passes). Whole words matter: a plain substring made the seed's "CTO" match inside
+  "director", so nearly every leadership job passed and cost an assessment.
+  At most 25 new imports a run; the rest are deferred to later runs. Each import is queued for
+  assessment; an unchanged posting isn't re-assessed (same evaluation key). Finishing is fenced on
+  the lease token.
+- **Baseline**: jobs already on a board when it's added are assessed without raising alerts
+  (`alert: false` in the work item; spec 8.5). The baseline lasts until a successful run defers
+  nothing (`baseline_done`), so a big board taken in over several capped runs doesn't flood the
+  dashboard later either. Jobs that appear after that alert as usual.
+- **Errors**: 404 / 401 / 403 / an unsafe host disable the source with a visible status ("Board
+  not found", "Board isn't public"), since retrying won't help. 429 waits for Retry-After (30
+  minutes if absent). Network, server or bad data back off 5, 15, 60, 240 minutes, then a day.
+  Success resets the count.
+- **Gates** (AC-27): nothing is fetched while `CAREER_SEARCH_ENABLED` is off (the pass notes
+  "search off") or for a user whose search is paused or who has no career access. Manual imports
+  and assessments are unaffected.
+- **Page** Career → Sources: add (provider, board key, employer, interval of at least 30 minutes),
+  Run now (due immediately, then run in the background within the same gates), Check (a dry fetch
+  reporting counts only, nothing stored), disable or enable, remove (the jobs found stay).
+- **Next (E6)**: Lever and Ashby adapters, and closure detection from complete snapshots (two
+  complete runs without a job, at least an interval apart, mean possibly closed).

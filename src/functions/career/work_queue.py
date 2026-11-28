@@ -125,13 +125,19 @@ def _key(*parts: str) -> str:
 
 
 async def enqueue_qualification(
-    user_id: str, opportunity_id: str, *, retry_failed: bool = False
+    user_id: str,
+    opportunity_id: str,
+    *,
+    retry_failed: bool = False,
+    alert: bool = True,
 ) -> tuple[QueueResult, str | None]:
     """
     Queues the evaluation of the opportunity's current snapshot against the
     current approved profile and policy. Returns (result, work item id).
     retry_failed=True (an explicit "assess" click) re-opens a dead item and
-    makes a waiting one due now.
+    makes a waiting one due now. alert=False (a feed's first, baseline run)
+    assesses without raising a high-priority alert, so following a big
+    board doesn't flood the dashboard (spec 8.5).
     """
     async with async_db.get_db_session() as session:
         # Ownership first: another user's opportunity is "not found" whatever
@@ -179,6 +185,7 @@ async def enqueue_qualification(
                     "snapshot_id": snapshot.pkid,
                     "profile_version_id": profile[0],
                     "policy_version_id": policy[0],
+                    "alert": alert,
                 },
                 state="pending",
                 available_at=now,
@@ -460,9 +467,10 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
             .on_conflict_do_nothing(index_elements=["user_id", "evaluation_key"])
         )
         # Same transaction: the alert exists exactly when the assessment does.
-        await alert_high_priority(
-            session, uid, payload["opportunity_id"], snapshot.pkid, tier
-        )
+        if payload.get("alert", True):
+            await alert_high_priority(
+                session, uid, payload["opportunity_id"], snapshot.pkid, tier
+            )
         await session.commit()
     await _finish(uid, item_id, token, state="completed", last_error_code=None)
     return RunResult.ASSESSED
