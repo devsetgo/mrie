@@ -200,7 +200,10 @@ class ModelAnswer:
 
 
 async def call_model(
-    model: str, envelope: Envelope, max_output_tokens: int
+    model: str,
+    envelope: Envelope,
+    max_output_tokens: int,
+    timeout_seconds: float = 120,
 ) -> ModelAnswer:
     """
     One Responses API call with a strict JSON schema, no tools, store=False.
@@ -222,6 +225,7 @@ async def call_model(
         },
         max_output_tokens=max_output_tokens,
         store=False,
+        timeout=timeout_seconds,
     )
     usage = getattr(response, "usage", None)
     input_tokens = getattr(usage, "input_tokens", 0) or 0

@@ -134,12 +134,16 @@ async def build_export(user_id: str, *, include_files: bool = False) -> dict[str
     async with async_db.get_db_session() as session:
         for key, table in EXPORTED_TABLES.items():
             rows = (
-                await session.execute(
-                    Select(table)
-                    .where(table.user_id == user_id)
-                    .order_by(table.date_created, table.pkid)
+                (
+                    await session.execute(
+                        Select(table)
+                        .where(table.user_id == user_id)
+                        .order_by(table.date_created, table.pkid)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             document[key] = [_row(r, include_files) for r in rows]
     return document
 

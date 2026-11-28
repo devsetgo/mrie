@@ -446,3 +446,25 @@ opportunity page.
   passes.
 - **Docs**: a Career section in `PROJECT_STATUS.md` (slices, commits, rules, what's unverified,
   next), and the enable steps in `deploy/README.md`.
+
+## 20. E4a as built (2026-11-28): the worker
+
+- **CLI** `python -m src.functions.career.worker` with `--process due|work|all`, `--dry-run`,
+  `--max-runtime` (240), `--max-items` (20) and `--source`. Exit codes: 0 ran, nothing to do,
+  or the module off; 1 systemic failure; 2 refused (the database isn't at the code's single
+  Alembic head, or bad arguments). It never seeds data or starts the web server. It logs one
+  summary line of counts to stderr.
+- **Fair and bounded**: due items across all users are interleaved one per user per round. Users
+  without career access are skipped. No new item starts when less than the model timeout plus a
+  margin remains before `--max-runtime`. One item's error doesn't stop the pass.
+- **Crash recovery fix**: selecting due items now uses the same condition as claiming them
+  (`work_queue.due_condition`), so an item left `leased` by a crashed worker is picked up once its
+  lease expires. Before this, nothing selected it again.
+- **Timeouts** (spec 12.2): each model call has `CAREER_MODEL_TIMEOUT_SECONDS` (120, at most
+  240, under the 5-minute lease). A timed-out call may have been billed, so its reservation becomes
+  `uncertain` and keeps counting at its reserved amount, and the item retries within the usual limit.
+- **Backoff** after attempts 1, 2 and 3: 1, 5 and 15 minutes, ±20% jitter, then dead-letter.
+- **Host timer**: `deploy/mrie-career-worker.service` and `.timer` (every 5 minutes, `flock`,
+  `TimeoutStartSec=280`), plus a cron line, in `deploy/README.md`. Examples only; nothing
+  installs them. Correctness doesn't rely on the lock: database leases make overlapping runs safe.
+- **Sources** (`--process due`) arrive in E4b.

@@ -214,6 +214,9 @@ class Settings(BaseSettings):
     career_monthly_ai_budget_usd: float = Field(30.0, ge=0)
     career_daily_ai_budget_usd: float = Field(3.0, ge=0)
     career_max_output_tokens: int = Field(4000, ge=256, le=32000)
+    # Per model call. Kept below the work-item lease (5 minutes) so a slow
+    # call can't outlive the lease and race the worker that retakes it.
+    career_model_timeout_seconds: int = Field(120, ge=10, le=240)
 
     @field_validator(
         "career_qualification_model",

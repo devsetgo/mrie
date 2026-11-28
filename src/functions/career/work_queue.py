@@ -32,11 +32,13 @@ Author:
 
 import hashlib
 import json
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
+import httpx
 from loguru import logger
 from sqlalchemy import Select, func, or_, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -48,6 +50,7 @@ from ...db_tables import (
     CareerOpportunities,
     CareerWorkItems,
 )
+from ...settings import settings
 from ..encrypt import decrypt_text, encrypt_text
 from ..module_access import ModuleUser
 from . import resume_service, spend
@@ -74,7 +77,9 @@ from .scoring import FORMULA_VERSION, eligibility, fit_score, priority
 KIND_QUALIFY = "qualify"
 MAX_ATTEMPTS = 3
 LEASE = timedelta(minutes=5)
-BACKOFF = timedelta(minutes=5)  # x2 per attempt
+# After attempt 1, 2, 3 (spec 12.2), each +/-20% jitter so items that
+# failed together don't all retry in the same second.
+BACKOFF_MINUTES = (1, 5, 15)
 SPEND_RETRY = timedelta(hours=1)
 
 
@@ -219,12 +224,7 @@ async def _claim(user_id: str, item_id: str) -> tuple[str, dict] | None:
             .where(
                 CareerWorkItems.user_id == user_id,
                 CareerWorkItems.pkid == item_id,
-                or_(
-                    (CareerWorkItems.state.in_(("pending", "retry_wait")))
-                    & (CareerWorkItems.available_at <= now),
-                    (CareerWorkItems.state == "leased")
-                    & (CareerWorkItems.lease_expires_at < now),
-                ),
+                due_condition(now),
             )
             .values(
                 state="leased",
@@ -263,6 +263,19 @@ async def _finish(user_id: str, item_id: str, token: str, **values) -> bool:
         return result.rowcount == 1
 
 
+def retry_delay(attempts: int) -> timedelta:
+    """The wait before the next try, after `attempts` tries (1-based)."""
+    minutes = BACKOFF_MINUTES[min(max(attempts, 1), len(BACKOFF_MINUTES)) - 1]
+    return timedelta(minutes=minutes * random.uniform(0.8, 1.2))
+
+
+def is_timeout(exc: BaseException) -> bool:
+    """A timeout means the provider may still have run (and billed) the call."""
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return True
+    return type(exc).__name__ == "APITimeoutError"  # openai's, without importing it
+
+
 async def _retry_later(user_id: str, item_id: str, token: str, error_code: str) -> None:
     async with async_db.get_db_session() as session:
         attempts = (
@@ -282,7 +295,7 @@ async def _retry_later(user_id: str, item_id: str, token: str, error_code: str) 
             item_id,
             token,
             state="retry_wait",
-            available_at=_now() + BACKOFF * (2 ** (attempts - 1)),
+            available_at=_now() + retry_delay(attempts),
             last_error_code=error_code,
         )
 
@@ -358,7 +371,10 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
 
     try:
         answer = await call_model(
-            reservation.model, envelope, reservation.max_output_tokens
+            reservation.model,
+            envelope,
+            reservation.max_output_tokens,
+            timeout_seconds=settings.career_model_timeout_seconds,
         )
     except InvalidModelOutput as bad:
         await spend.settle(reservation, bad.input_tokens, bad.output_tokens)
@@ -366,6 +382,13 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
         await _retry_later(uid, item_id, token, "invalid_output")
         return RunResult.RETRYING
     except Exception as exc:  # the API: network, rate limit, server error
+        if is_timeout(exc):
+            # Possibly billed: keep counting it, and retry (bounded) rather
+            # than assume it failed (spec 12.2).
+            await spend.mark_uncertain(reservation)
+            logger.warning("career qualification call timed out")
+            await _retry_later(uid, item_id, token, "timeout")
+            return RunResult.RETRYING
         await spend.release(reservation, "api_error")
         logger.warning(f"career qualification call failed: {type(exc).__name__}")
         await _retry_later(uid, item_id, token, "api_error")
@@ -445,27 +468,42 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
     return RunResult.ASSESSED
 
 
+def due_condition(now: datetime):
+    """
+    Items a worker may take now: waiting ones that are due, and leased ones
+    whose lease expired (their worker crashed or was killed). Must match the
+    conditions _claim() accepts.
+    """
+    return or_(
+        (CareerWorkItems.state.in_(("pending", "retry_wait")))
+        & (CareerWorkItems.available_at <= now),
+        (CareerWorkItems.state == "leased") & (CareerWorkItems.lease_expires_at < now),
+    )
+
+
+async def due_item_ids(
+    user_id: str | None = None, limit: int = 100
+) -> list[tuple[str, str]]:
+    """(user_id, item id) of due items, oldest first; one user's or everyone's."""
+    query = Select(CareerWorkItems.user_id, CareerWorkItems.pkid).where(
+        due_condition(_now())
+    )
+    if user_id is not None:
+        query = query.where(CareerWorkItems.user_id == user_id)
+    async with async_db.get_db_session() as session:
+        rows = (
+            await session.execute(
+                query.order_by(
+                    CareerWorkItems.available_at, CareerWorkItems.pkid
+                ).limit(limit)
+            )
+        ).all()
+    return [(u, i) for u, i in rows]
+
+
 async def run_due_items(user: ModuleUser, limit: int = 3) -> None:
     """Runs a few of this user's due items. Errors are logged, never raised."""
-    now = _now()
-    async with async_db.get_db_session() as session:
-        ids = (
-            (
-                await session.execute(
-                    Select(CareerWorkItems.pkid)
-                    .where(
-                        CareerWorkItems.user_id == user.user_id,
-                        CareerWorkItems.state.in_(("pending", "retry_wait")),
-                        CareerWorkItems.available_at <= now,
-                    )
-                    .order_by(CareerWorkItems.available_at)
-                    .limit(limit)
-                )
-            )
-            .scalars()
-            .all()
-        )
-    for item_id in ids:
+    for _, item_id in await due_item_ids(user.user_id, limit):
         try:
             await run_item(user, item_id)
         except Exception:

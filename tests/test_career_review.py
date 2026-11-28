@@ -46,7 +46,7 @@ class Rater:
         self.by_title = {}
         self.calls = 0
 
-    async def __call__(self, model, envelope, max_output_tokens):
+    async def __call__(self, model, envelope, max_output_tokens, timeout_seconds=None):
         self.calls += 1
         title = envelope.payload["job"]["title"]
         ratings = self.by_title.get(title, self.default)

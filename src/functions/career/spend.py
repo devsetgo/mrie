@@ -63,7 +63,9 @@ _MODEL_SETTING = {
 }
 # Conservative for English: real tokenizers average nearer 4 characters.
 CHARS_PER_TOKEN = 3
-_COUNTED = ("reserved", "settled")
+# "uncertain": the call timed out, so it may have been billed. It keeps
+# counting at its reserved amount (spec 12.2), never freed automatically.
+_COUNTED = ("reserved", "settled", "uncertain")
 _LOCK_RETRIES = 40
 _PROCESS_LOCK = asyncio.Lock()
 _LOCK_BACKOFF_SECONDS = 0.02
@@ -214,7 +216,7 @@ async def _reserve_once(
         pkid = str(uuid.uuid4())
         spent = (
             "(SELECT COALESCE(SUM(COALESCE(actual_micros, reserved_micros)), 0) "
-            "FROM career_usage_ledger WHERE status IN ('reserved', 'settled') "
+            "FROM career_usage_ledger WHERE status IN ('reserved', 'settled', 'uncertain') "
             "AND reserved_at >= {since}{who})"
         )
         result = await session.execute(
@@ -331,5 +333,23 @@ async def release(reservation: Reservation, error_code: str) -> None:
                 CareerUsageLedger.status == "reserved",
             )
             .values(status="released", error_code=error_code[:50], settled_at=_now())
+        )
+        await session.commit()
+
+
+async def mark_uncertain(reservation: Reservation, error_code: str = "timeout") -> None:
+    """
+    The call timed out: it may or may not have been billed. The reservation
+    keeps counting at its full amount, the conservative choice.
+    """
+    async with async_db.get_db_session() as session:
+        await session.execute(
+            update(CareerUsageLedger)
+            .where(
+                CareerUsageLedger.pkid == reservation.pkid,
+                CareerUsageLedger.user_id == reservation.user_id,
+                CareerUsageLedger.status == "reserved",
+            )
+            .values(status="uncertain", error_code=error_code[:50], settled_at=_now())
         )
         await session.commit()

@@ -1,0 +1,11 @@
+# Example only. Starts mrie-career-worker.service every 5 minutes.
+[Unit]
+Description=MRIE career worker every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+RandomizedDelaySec=30
+Persistent=false
+
+[Install]
+WantedBy=timers.target

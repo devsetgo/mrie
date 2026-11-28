@@ -11,10 +11,10 @@ uses the real migration files and a real SQLite file, not the in-memory test DB.
 import os
 import re
 import sqlite3
-from contextlib import closing
 import subprocess
 import sys
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 from src import db_tables

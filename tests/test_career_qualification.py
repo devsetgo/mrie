@@ -207,7 +207,7 @@ class FakeModel:
         self.input_tokens = 1200
         self.output_tokens = 400
 
-    async def __call__(self, model, envelope, max_output_tokens):
+    async def __call__(self, model, envelope, max_output_tokens, timeout_seconds=None):
         self.envelopes.append(envelope)
         self.models.append(model)
         if self.mode == "error":

@@ -100,6 +100,27 @@ Off by default. The release that adds it carries several migrations, so back up 
 To switch it off again, set `CAREER_AI_ENABLED=False` (stops all spending) or
 `CAREER_ENABLED=False` (hides the module). Neither deletes data.
 
+### Scheduled worker (optional)
+
+Assessments run right after you add a job. The worker catches up on anything that was waiting
+(budget, a failed call, a restart), and later runs scheduled job searches. It's one bounded pass,
+started by the host every 5 minutes, never by the web app:
+
+```sh
+sudo cp mrie-career-worker.service mrie-career-worker.timer /etc/systemd/system/
+# edit WorkingDirectory in the .service to this folder's path on the server
+sudo systemctl daemon-reload
+sudo systemctl enable --now mrie-career-worker.timer
+journalctl -u mrie-career-worker.service    # one summary line per pass
+```
+
+Or, with cron instead: `*/5 * * * * cd /opt/docker/mrie && flock -n /run/lock/mrie-career.lock docker compose exec -T mikeryan python -m src.functions.career.worker --max-runtime 240`.
+
+Exit codes: 0 ran or nothing to do (or the module is off), 1 systemic failure, 2 refused because
+the database isn't migrated to the image's version. `--dry-run` shows what would run without
+doing it. **Stop the timer before a deploy that migrates** (`sudo systemctl stop
+mrie-career-worker.timer`), then start it again after the app is up.
+
 ## Backups
 
 ```sh
