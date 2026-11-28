@@ -1367,6 +1367,8 @@ SOURCES_URL = "/career/sources"
 SOURCE_MESSAGES = {
     "added": ("success", "Added. It runs on the next worker pass, or press Run now."),
     "duplicate": ("info", "You already follow that board."),
+    "bad_key": ("warning", "That board key isn't valid for this job board."),
+    "bad_provider": ("warning", "That job board isn't supported."),
     "enabled": ("success", "Enabled."),
     "disabled": ("info", "Disabled. It won't run until you enable it."),
     "run": ("success", "Running now. Reload in a minute to see what it found."),
@@ -1385,13 +1387,16 @@ SOURCE_MESSAGES = {
 
 
 class SourceForm(FormModel):
-    provider: Literal["greenhouse"] = Field("greenhouse", title="Job board")
+    provider: Literal["greenhouse", "lever", "lever_eu", "ashby"] = Field(
+        "greenhouse", title="Job board"
+    )
     board_key: str = Field(
         title="Board key",
         min_length=1,
-        max_length=64,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
-        ui_help_text="The name in the employer's board URL: boards.greenhouse.io/<key>.",
+        max_length=100,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
+        ui_help_text="The name in the employer's job board address: "
+        "boards.greenhouse.io/<key>, jobs.lever.co/<key> or jobs.ashbyhq.com/<key>.",
     )
     company_name: str = Field(title="Employer", min_length=1, max_length=200)
     interval_minutes: int = Field(60, title="Check every (minutes)", ge=30, le=1440)

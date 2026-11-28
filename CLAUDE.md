@@ -194,6 +194,10 @@ kind.
   `providers.py`) are fetched with `feed_fetch.fetch_feed()`: HTTPS on the
   provider's allowlisted hosts only, through the same per-hop address
   checks; a new provider is a new adapter there, never a scraper.
+  Closure (`source_service._track_misses`) is judged only after a
+  complete run, once per opportunity across all its identity rows; a
+  failed or partial run must never count as a miss, and it never
+  changes an application.
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 

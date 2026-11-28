@@ -37,7 +37,13 @@ from loguru import logger
 from sqlalchemy import Select, delete, or_, update
 
 from ...db_init import async_db
-from ...db_tables import CareerAccounts, CareerSearchRuns, CareerSearchSources
+from ...db_tables import (
+    CareerAccounts,
+    CareerOpportunities,
+    CareerOpportunitySources,
+    CareerSearchRuns,
+    CareerSearchSources,
+)
 from .feed_fetch import fetch_feed
 from .job_text import build_description
 from .job_urls import canonical_url
@@ -82,7 +88,11 @@ class AddResult(StrEnum):
 
 
 async def add_source(
-    user_id: str, provider: str, board_key: str, company_name: str, interval_minutes: int
+    user_id: str,
+    provider: str,
+    board_key: str,
+    company_name: str,
+    interval_minutes: int,
 ) -> tuple[AddResult, str | None]:
     adapter = ADAPTERS.get(provider)
     if adapter is None:
@@ -165,16 +175,27 @@ async def list_sources(user_id: str) -> list[SourceRow]:
             ).scalar_one_or_none() or {}
     return [
         SourceRow(
-            s.pkid, s.provider, s.board_key, s.company_name, s.enabled,
-            s.interval_minutes, s.status, s.last_error_code, s.next_due_at,
-            s.last_run_at, s.last_success_at, counts[s.pkid],
+            s.pkid,
+            s.provider,
+            s.board_key,
+            s.company_name,
+            s.enabled,
+            s.interval_minutes,
+            s.status,
+            s.last_error_code,
+            s.next_due_at,
+            s.last_run_at,
+            s.last_success_at,
+            counts[s.pkid],
         )  # fmt: skip
         for s in sources
     ]
 
 
 def _owned(user_id: str, source_id: str):
-    return (CareerSearchSources.user_id == user_id) & (CareerSearchSources.pkid == source_id)
+    return (CareerSearchSources.user_id == user_id) & (
+        CareerSearchSources.pkid == source_id
+    )
 
 
 async def set_enabled(user_id: str, source_id: str, enabled: bool) -> bool:
@@ -184,7 +205,9 @@ async def set_enabled(user_id: str, source_id: str, enabled: bool) -> bool:
         values |= {"next_due_at": _now(), "backoff_until": None}
     async with async_db.get_db_session() as session:
         result = await session.execute(
-            update(CareerSearchSources).where(_owned(user_id, source_id)).values(**values)
+            update(CareerSearchSources)
+            .where(_owned(user_id, source_id))
+            .values(**values)
         )
         await session.commit()
     return result.rowcount == 1
@@ -206,16 +229,50 @@ async def delete_source(user_id: str, source_id: str) -> bool:
     """Removes the feed and its run history. Jobs it found stay."""
     async with async_db.get_db_session() as session:
         found = (
-            await session.execute(Select(CareerSearchSources.pkid).where(_owned(user_id, source_id)))
+            await session.execute(
+                Select(CareerSearchSources.pkid).where(_owned(user_id, source_id))
+            )
         ).scalar_one_or_none()
         if found is None:
             return False
+        # Unlink its jobs first (the link is a foreign key). With no feed
+        # left to judge them, a job only this feed listed goes back to
+        # unverified, rather than keeping a stale "listed" or "may have closed".
+        linked = CareerOpportunitySources.search_source_id == source_id
+        mine = CareerOpportunitySources.user_id == user_id
+        affected = set(
+            (
+                await session.execute(
+                    Select(CareerOpportunitySources.opportunity_id).where(mine, linked)
+                )
+            ).scalars()
+        )
+        await session.execute(
+            update(CareerOpportunitySources)
+            .where(mine, linked)
+            .values(search_source_id=None, consecutive_misses=0)
+        )
+        still_followed = Select(CareerOpportunitySources.opportunity_id).where(
+            mine, CareerOpportunitySources.search_source_id.is_not(None)
+        )
+        await session.execute(
+            update(CareerOpportunities)
+            .where(
+                CareerOpportunities.user_id == user_id,
+                CareerOpportunities.pkid.in_(affected),
+                CareerOpportunities.pkid.not_in(still_followed.scalar_subquery()),
+            )
+            .values(availability_state="unverified")
+        )
         await session.execute(
             delete(CareerSearchRuns).where(
-                CareerSearchRuns.user_id == user_id, CareerSearchRuns.source_id == source_id
+                CareerSearchRuns.user_id == user_id,
+                CareerSearchRuns.source_id == source_id,
             )
         )
-        await session.execute(delete(CareerSearchSources).where(_owned(user_id, source_id)))
+        await session.execute(
+            delete(CareerSearchSources).where(_owned(user_id, source_id))
+        )
         await session.commit()
     return True
 
@@ -227,7 +284,10 @@ def _due(now: datetime):
     return (
         CareerSearchSources.enabled.is_(True)
         & (CareerSearchSources.next_due_at <= now)
-        & or_(CareerSearchSources.backoff_until.is_(None), CareerSearchSources.backoff_until <= now)
+        & or_(
+            CareerSearchSources.backoff_until.is_(None),
+            CareerSearchSources.backoff_until <= now,
+        )
         & or_(
             CareerSearchSources.lease_expires_at.is_(None),
             CareerSearchSources.lease_expires_at < now,
@@ -240,16 +300,23 @@ async def search_paused_users(user_ids: set[str]) -> set[str]:
         return set()
     async with async_db.get_db_session() as session:
         rows = (
-            await session.execute(
-                Select(CareerAccounts.user_id).where(
-                    CareerAccounts.user_id.in_(user_ids), CareerAccounts.search_paused.is_(True)
+            (
+                await session.execute(
+                    Select(CareerAccounts.user_id).where(
+                        CareerAccounts.user_id.in_(user_ids),
+                        CareerAccounts.search_paused.is_(True),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return set(rows)
 
 
-async def due_source_ids(limit: int = 100, source_id: str | None = None) -> list[tuple[str, str]]:
+async def due_source_ids(
+    limit: int = 100, source_id: str | None = None
+) -> list[tuple[str, str]]:
     """(user_id, source id) of due sources. With source_id, that one if enabled."""
     now = _now()
     query = Select(CareerSearchSources.user_id, CareerSearchSources.pkid)
@@ -262,18 +329,25 @@ async def due_source_ids(limit: int = 100, source_id: str | None = None) -> list
     async with async_db.get_db_session() as session:
         rows = (
             await session.execute(
-                query.order_by(CareerSearchSources.next_due_at, CareerSearchSources.pkid).limit(limit)
+                query.order_by(
+                    CareerSearchSources.next_due_at, CareerSearchSources.pkid
+                ).limit(limit)
             )
         ).all()
     return [(u, s) for u, s in rows]
 
 
-async def _claim(user_id: str, source_id: str, *, force: bool) -> tuple[str, CareerSearchSources] | None:
+async def _claim(
+    user_id: str, source_id: str, *, force: bool
+) -> tuple[str, CareerSearchSources] | None:
     """Lease the source. force (a --source run) skips due-ness but not a live lease."""
     now = _now()
     token = str(uuid.uuid4())
     condition = (
-        or_(CareerSearchSources.lease_expires_at.is_(None), CareerSearchSources.lease_expires_at < now)
+        or_(
+            CareerSearchSources.lease_expires_at.is_(None),
+            CareerSearchSources.lease_expires_at < now,
+        )
         & CareerSearchSources.enabled.is_(True)
         if force
         else _due(now)
@@ -288,7 +362,9 @@ async def _claim(user_id: str, source_id: str, *, force: bool) -> tuple[str, Car
             await session.rollback()
             return None
         source = (
-            await session.execute(Select(CareerSearchSources).where(_owned(user_id, source_id)))
+            await session.execute(
+                Select(CareerSearchSources).where(_owned(user_id, source_id))
+            )
         ).scalar_one()
         await session.commit()
     return token, source
@@ -308,7 +384,9 @@ def _keyword_pattern(keywords: list[str]) -> re.Pattern | None:
     """
     if not keywords:
         return None
-    alternatives = "|".join(re.escape(k) for k in sorted(set(keywords), key=len, reverse=True))
+    alternatives = "|".join(
+        re.escape(k) for k in sorted(set(keywords), key=len, reverse=True)
+    )
     return re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)", re.IGNORECASE)
 
 
@@ -343,7 +421,9 @@ class RunCounts:
         return {k: v for k, v in self.__dict__.items() if k != "extra"} | self.extra
 
 
-async def _ingest(user, source: CareerSearchSources, feed: ParsedFeed, counts: RunCounts) -> None:
+async def _ingest(
+    user, source: CareerSearchSources, feed: ParsedFeed, counts: RunCounts
+) -> None:
     adapter = ADAPTERS[source.provider]
     policy = await policy_store.active_version(user.user_id)
     keywords = _keywords(policy[1] if policy else None)
@@ -370,8 +450,12 @@ async def _ingest(user, source: CareerSearchSources, feed: ParsedFeed, counts: R
             location=job.location,
             posted_at=job.posted_at,
             posted_date_source="posting" if job.posted_at else None,
-            description=build_description(list(job.paragraphs)) if job.paragraphs else None,
+            description=build_description(list(job.paragraphs))
+            if job.paragraphs
+            else None,
             fetch_status="ok",
+            remote_mode=job.work_mode,
+            search_source_id=source.pkid,
         )
         outcome = await import_opportunity(user.user_id, item)
         if outcome.created:
@@ -383,6 +467,83 @@ async def _ingest(user, source: CareerSearchSources, feed: ParsedFeed, counts: R
         )
         if result.value == "queued":
             counts.queued += 1
+
+
+# Spec 9.3: missing from two complete runs, at least an interval apart.
+MISSES_TO_CLOSE = 2
+
+
+async def _track_misses(
+    user_id: str,
+    source: CareerSearchSources,
+    seen: set[str],
+    now: datetime,
+    counts: RunCounts,
+) -> None:
+    """
+    After a complete run only (a failed, partial or capped-short feed proves
+    nothing, AC-14): jobs the feed listed reset their misses and are open;
+    jobs it didn't list add a miss, and are "possibly closed" once missed
+    MISSES_TO_CLOSE times with at least one interval since last seen. Never
+    touches an application. Feed-sourced rows of opportunities only; a
+    manually imported job with no feed link is never judged.
+    """
+    async with async_db.get_db_session() as session:
+        rows = (
+            (
+                await session.execute(
+                    Select(CareerOpportunitySources).where(
+                        CareerOpportunitySources.user_id == user_id,
+                        CareerOpportunitySources.search_source_id == source.pkid,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        interval = timedelta(minutes=source.interval_minutes)
+        # An opportunity has a row per identity key (provider ID, URL, ...),
+        # and the feed is compared on the provider ID. So judge each
+        # opportunity once: listed if any of its rows is, then reset or miss
+        # all of its rows together.
+        by_opportunity: dict[str, list] = {}
+        for row in rows:
+            by_opportunity.setdefault(row.opportunity_id, []).append(row)
+        states: dict[str, str] = {}
+        for opportunity_id, opp_rows in by_opportunity.items():
+            if any(r.identity_key in seen for r in opp_rows):
+                for r in opp_rows:
+                    r.consecutive_misses = 0
+                    r.last_seen_at = now
+                states[opportunity_id] = "open"
+                continue
+            for r in opp_rows:
+                r.consecutive_misses += 1
+            misses = min(r.consecutive_misses for r in opp_rows)
+            last_seen = max(r.last_seen_at for r in opp_rows)
+            gone = misses >= MISSES_TO_CLOSE and now - last_seen >= interval
+            states[opportunity_id] = "possibly_closed" if gone else "unchanged"
+        for opportunity_id, state in states.items():
+            if state == "unchanged":
+                continue
+            result = await session.execute(
+                update(CareerOpportunities)
+                .where(
+                    CareerOpportunities.user_id == user_id,
+                    CareerOpportunities.pkid == opportunity_id,
+                    CareerOpportunities.availability_state != state,
+                )
+                .values(availability_state=state)
+            )
+            if state == "possibly_closed" and result.rowcount:
+                counts.extra["possibly_closed"] = (
+                    counts.extra.get("possibly_closed", 0) + 1
+                )
+            elif state == "open" and result.rowcount:
+                counts.extra["confirmed_open"] = (
+                    counts.extra.get("confirmed_open", 0) + 1
+                )
+        await session.commit()
 
 
 def _backoff(failures: int) -> timedelta:
@@ -404,8 +565,13 @@ async def run_source(
     async with async_db.get_db_session() as session:
         session.add(
             CareerSearchRuns(
-                pkid=run_id, user_id=user.user_id, source_id=source_id, trigger=trigger,
-                started_at=started, outcome="running", counts_json={},
+                pkid=run_id,
+                user_id=user.user_id,
+                source_id=source_id,
+                trigger=trigger,
+                started_at=started,
+                outcome="running",
+                counts_json={},
             )  # fmt: skip
         )
         await session.commit()
@@ -439,6 +605,9 @@ async def run_source(
         }
         complete = feed.complete and not counts.parse_errors
         error = None
+        if complete:
+            seen = {adapter.identity(source.board_key, job) for job in feed.jobs}
+            await _track_misses(user.user_id, source, seen, now, counts)
     else:
         outcome, complete, error = RunOutcome.FAILED, False, result.error
         failures = source.consecutive_failures + 1
@@ -456,21 +625,36 @@ async def run_source(
             )
             source_values = {"status": "rate_limited", "backoff_until": now + wait}
         else:
-            source_values = {"status": "error", "backoff_until": now + _backoff(failures)}
-        source_values |= {"last_error_code": result.error, "consecutive_failures": failures}
+            source_values = {
+                "status": "error",
+                "backoff_until": now + _backoff(failures),
+            }
+        source_values |= {
+            "last_error_code": result.error,
+            "consecutive_failures": failures,
+        }
 
     async with async_db.get_db_session() as session:
         fenced = await session.execute(
             update(CareerSearchSources)
-            .where(_owned(user.user_id, source_id), CareerSearchSources.lease_token == token)
+            .where(
+                _owned(user.user_id, source_id),
+                CareerSearchSources.lease_token == token,
+            )
             .values(lease_token=None, lease_expires_at=None, **source_values)
         )
         await session.execute(
             update(CareerSearchRuns)
-            .where(CareerSearchRuns.user_id == user.user_id, CareerSearchRuns.pkid == run_id)
+            .where(
+                CareerSearchRuns.user_id == user.user_id,
+                CareerSearchRuns.pkid == run_id,
+            )
             .values(
-                ended_at=now, outcome=outcome.value, counts_json=counts.as_dict(),
-                error_code=error, complete_snapshot=complete,
+                ended_at=now,
+                outcome=outcome.value,
+                counts_json=counts.as_dict(),
+                error_code=error,
+                complete_snapshot=complete,
             )  # fmt: skip
         )
         if fenced.rowcount != 1:
@@ -484,7 +668,9 @@ async def check_source(user_id: str, source_id: str, transport=None) -> dict:
     """A dry fetch for the 'Check' button: what the feed has, nothing stored."""
     async with async_db.get_db_session() as session:
         source = (
-            await session.execute(Select(CareerSearchSources).where(_owned(user_id, source_id)))
+            await session.execute(
+                Select(CareerSearchSources).where(_owned(user_id, source_id))
+            )
         ).scalar_one_or_none()
     if source is None:
         return {"found": False}

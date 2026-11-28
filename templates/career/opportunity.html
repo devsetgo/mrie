@@ -22,6 +22,8 @@
       {% if o.requisition_id %}<dt class="col-sm-3">Requisition</dt><dd class="col-sm-9">{{ o.requisition_id }}</dd>{% endif %}
       <dt class="col-sm-3">Posted</dt>
       <dd class="col-sm-9">{% if o.posted_at %}{{ o.posted_at.strftime('%Y-%m-%d') }} <span class="text-muted">(from {{ 'the posting' if o.posted_date_source == 'posting' else 'you' }})</span>{% else %}Unknown{% endif %}</dd>
+      {% if o.availability_state == 'possibly_closed' %}<dt class="col-sm-3">Availability</dt><dd class="col-sm-9 text-warning">May have closed: the employer's board stopped listing it. Your applications are unchanged.</dd>
+      {% elif o.availability_state == 'open' %}<dt class="col-sm-3">Availability</dt><dd class="col-sm-9">Listed on the employer's board</dd>{% endif %}
       <dt class="col-sm-3">First seen (UTC)</dt><dd class="col-sm-9">{{ o.first_seen_at.strftime('%Y-%m-%d %H:%M') }}</dd>
       {% if o.canonical_url %}<dt class="col-sm-3">Posting</dt><dd class="col-sm-9 text-break"><a href="{{ o.canonical_url | safe_href }}" rel="noopener noreferrer nofollow" target="_blank">{{ o.canonical_url }}</a></dd>{% endif %}
     </dl>

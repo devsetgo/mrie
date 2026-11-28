@@ -66,12 +66,12 @@ _PROVIDERS = [
     (
         "lever",
         re.compile(r"^jobs(\.eu)?\.lever\.co$"),
-        re.compile(r"^/(?P<board>[\w.-]+)/(?P<id>[0-9a-f-]{36})"),
+        re.compile(r"^/(?P<board>[\w.-]+)/(?P<id>[0-9a-f-]{36})", re.IGNORECASE),
     ),
     (
         "ashby",
         re.compile(r"^jobs\.ashbyhq\.com$"),
-        re.compile(r"^/(?P<board>[\w.%-]+)/(?P<id>[0-9a-f-]{36})"),
+        re.compile(r"^/(?P<board>[\w.%-]+)/(?P<id>[0-9a-f-]{36})", re.IGNORECASE),
     ),
     (
         "linkedin",

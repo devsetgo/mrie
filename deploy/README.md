@@ -105,7 +105,11 @@ To switch it off again, set `CAREER_AI_ENABLED=False` (stops all spending) or
 Assessments run right after you add a job. The worker catches up on anything that was waiting
 (budget, a failed call, a restart), and checks the job boards you follow (Career → Sources)
 when `CAREER_SEARCH_ENABLED=True`. It's one bounded pass,
-started by the host every 5 minutes, never by the web app:
+started by the host every 5 minutes, never by the web app. Supported boards are Greenhouse, Lever (US and
+EU) and Ashby, read only through their public JSON APIs. The container needs outbound HTTPS to
+`boards-api.greenhouse.io`, `api.lever.co`, `api.eu.lever.co` and `api.ashbyhq.com`. A job a
+board stops listing is marked "may have closed" after two complete checks at least an interval
+apart. Your applications are never changed. Start the pass from the host:
 
 ```sh
 sudo cp mrie-career-worker.service mrie-career-worker.timer /etc/systemd/system/

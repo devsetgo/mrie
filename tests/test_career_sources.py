@@ -287,7 +287,7 @@ def test_interval_under_thirty_is_a_form_error(env):
 
 
 def test_unknown_provider_is_a_form_error(env):
-    assert _follow(env, provider="lever").status_code == 200
+    assert _follow(env, provider="workday").status_code == 200
     assert _sources(env) == []
 
 

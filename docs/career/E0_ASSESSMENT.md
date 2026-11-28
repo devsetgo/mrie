@@ -505,5 +505,39 @@ opportunity page.
 - **Page** Career → Sources: add (provider, board key, employer, interval of at least 30 minutes),
   Run now (due immediately, then run in the background within the same gates), Check (a dry fetch
   reporting counts only, nothing stored), disable or enable, remove (the jobs found stay).
-- **Next (E6)**: Lever and Ashby adapters, and closure detection from complete snapshots (two
-  complete runs without a job, at least an interval apart, mean possibly closed).
+- **Next (E6)**: Lever and Ashby adapters, and closure detection. Built, see section 22.
+
+## 22. E6 as built (2026-11-28): Lever, Ashby and closure detection
+
+- **Lever adapter** (`providers.py`): the public Postings API (`/v0/postings/<site>?mode=json`),
+  as two providers, `lever` (api.lever.co) and `lever_eu` (api.eu.lever.co), each allowed only
+  its own host. Both use one identity namespace, `provider:lever:<site>:<id>`, the same one a
+  pasted `jobs.lever.co` or `jobs.eu.lever.co` URL gets. The description, the headed lists and
+  "additional" become paragraphs. `createdAt` is when the posting was made in Lever, not
+  published, so Lever jobs have no posted date (AC-13).
+- **Ashby adapter**: the public job-board API (`/posting-api/job-board/<board>`). `publishedAt`
+  is the posted date. A job with `isListed: false` is skipped: it isn't public on the
+  employer's own board. Identity `provider:ashby:<board>:<id>` matches a pasted
+  `jobs.ashbyhq.com` URL. The UUID in a pasted Lever or Ashby URL matches in any case.
+- **Work mode**: `FeedJob.work_mode` is onsite, hybrid or remote only when the feed says so
+  (Lever and Ashby `workplaceType`, Ashby `isRemote`), else unknown. Never guessed from text.
+- **Board keys**: letters, digits, `.`, `_` and `-`, at most 100 characters, starting with a
+  letter or digit (Lever site names can contain dots).
+- **Closure detection** (spec 9.3, AC-14), `source_service._track_misses`, after a complete run
+  only. A failed run, a partial one (any quarantined record) or a feed of the wrong shape proves
+  nothing and changes no misses. Each identity row a feed created records the feed
+  (`career_opportunity_sources.search_source_id`) and `consecutive_misses`; migration
+  `1f3229569bcd`. An opportunity is judged once per run across all its identity rows, because the
+  feed is compared on the provider ID while the opportunity also has URL rows. If any row is
+  listed, every row resets to 0 and the opportunity is `open`. Otherwise every row adds a miss,
+  and it becomes `possibly_closed` after 2 misses with at least the source's interval since it
+  was last seen. Listed again, it is `open` again. Run counts gain `possibly_closed` and
+  `confirmed_open` when the state changes.
+- **Never judged**: a job imported by hand that no feed lists stays `unverified`. If a feed later
+  lists it, the feed adopts its rows. Applications are never changed by closure: the list shows
+  a "may have closed" badge, and the detail page says the board stopped listing the job.
+- **Removing a source** unlinks its rows. A job no other feed links goes back to `unverified`
+  instead of keeping a stale "listed" or "may have closed". The jobs stay.
+- **Not in E6**: a company registry beyond the per-source employer name; "confirmed closed"
+  (only the employer saying so would confirm it, and the feeds don't).
+

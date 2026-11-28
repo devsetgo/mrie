@@ -18,8 +18,8 @@ Author:
 
 import json
 from dataclasses import dataclass
-from email.utils import parsedate_to_datetime
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import anyio
@@ -50,7 +50,7 @@ def _retry_after(value: str | None) -> int | None:
         return int(value.strip())
     try:
         when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return max(0, int((when - datetime.now(UTC)).total_seconds()))
 
@@ -93,7 +93,9 @@ async def fetch_feed(
                     if response.is_redirect:
                         location = response.headers.get("location")
                         if not location:
-                            return FeedResult(ok=False, status=response.status_code, error="server")
+                            return FeedResult(
+                                ok=False, status=response.status_code, error="server"
+                            )
                         current = str(httpx.URL(current).join(location))
                         continue
                     if response.status_code >= 400:

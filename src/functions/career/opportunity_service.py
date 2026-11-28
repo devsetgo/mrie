@@ -91,6 +91,8 @@ class ImportInput:
     description: Description | None = None
     fetch_status: str = "not_fetched"
     problems: list[str] = field(default_factory=list)
+    # Set when a job feed found it: the feed's run then tracks misses for it.
+    search_source_id: str | None = None
 
     def identity_keys(self) -> list[str]:
         keys = []
@@ -271,10 +273,25 @@ async def _import_once(user_id: str, item: ImportInput) -> ImportOutcome:
                     discovered_at=now,
                     last_seen_at=now,
                     fetch_status=item.fetch_status,
+                    search_source_id=item.search_source_id,
                 )
                 .on_conflict_do_update(
                     index_elements=["user_id", "identity_key"],
-                    set_={"last_seen_at": now, "fetch_status": item.fetch_status},
+                    set_={
+                        "last_seen_at": now,
+                        "fetch_status": item.fetch_status,
+                        # A feed seeing it again resets misses and adopts a
+                        # row first made by hand; a manual import leaves the
+                        # feed link alone.
+                        **(
+                            {
+                                "search_source_id": item.search_source_id,
+                                "consecutive_misses": 0,
+                            }
+                            if item.search_source_id
+                            else {}
+                        ),
+                    },
                 )
                 .returning(CareerOpportunitySources.pkid)
             )
@@ -407,6 +424,8 @@ class OpportunityRow:
     review_state: str
     canonical_url: str | None
     requisition_id: str | None
+    # unverified (manual), open (a feed lists it), possibly_closed (spec 9.3)
+    availability_state: str
 
 
 _ROW_COLUMNS = (
@@ -424,6 +443,7 @@ _ROW_COLUMNS = (
     CareerOpportunities.review_state,
     CareerOpportunities.canonical_url,
     CareerOpportunities.requisition_id,
+    CareerOpportunities.availability_state,
 )
 
 
@@ -628,6 +648,7 @@ class ListRow:
     fit: int | None
     coverage: int | None
     applied: bool  # derived from applications, never stored (spec 6.4)
+    availability_state: str
 
 
 @dataclass(frozen=True)
@@ -678,6 +699,7 @@ async def list_page(user_id: str, filters: ListFilters) -> ListPage:
                 CareerApplications.submitted_at.is_not(None),
             )
             .label("applied"),
+            CareerOpportunities.availability_state,
         )
         .outerjoin(
             CareerCompanies,

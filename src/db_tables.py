@@ -614,6 +614,12 @@ class CareerOpportunitySources(schema_base, async_db.Base):
     discovered_at = Column(DateTime, nullable=False)
     last_seen_at = Column(DateTime, nullable=False)
     fetch_status = Column(String(20), nullable=False)  # ok, failed, not_fetched
+    # The job feed this identity came from (None for manual imports), and how
+    # many complete runs of that feed in a row didn't list it (spec 9.3).
+    search_source_id = Column(
+        String, ForeignKey("career_search_sources.pkid"), nullable=True, index=True
+    )
+    consecutive_misses = Column(Integer, nullable=False, default=0, server_default="0")
 
 
 class CareerJobSnapshots(schema_base, async_db.Base):

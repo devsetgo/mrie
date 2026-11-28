@@ -16,6 +16,7 @@
             <a href="/career/opportunities/{{ o.pkid }}">{{ o.title }}</a>
             {% if o.completeness != 'complete' %}<span class="badge bg-warning text-dark">incomplete</span>{% endif %}
             {% if o.applied %}<span class="badge bg-primary">applied</span>{% endif %}
+            {% if o.availability_state == 'possibly_closed' %}<span class="badge bg-secondary">may have closed</span>{% endif %}
           </td>
           <td>{{ o.company or ('confidential' if o.company_confidential else '—') }}</td>
           <td>{{ tier_label.get(o.priority, 'not assessed') }}</td>
