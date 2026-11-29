@@ -1034,3 +1034,45 @@ statements/55% covered to 185/98% covered; overall project coverage went
 
 Run `PYTHONPATH=. pytest tests/ --cov=src --cov-report=term-missing` to
 see the current per-file gap list before picking up any of the above.
+
+## Career module, Release A (2026-11-26 → 2026-11-27)
+
+A private job-search module under `/career`, off by default (`CAREER_ENABLED=False`). The
+requirements are in `docs/career/CAREER_MODULE_DESIGN.md`. The repository assessment, the owner
+decisions and what each slice actually built are in `docs/career/E0_ASSESSMENT.md`
+(sections 5 and 7–19).
+
+Built, one commit per slice on `feature/career`:
+
+| Slice | What | Commit |
+|---|---|---|
+| E1a + E1b | Module access per user (`require_module`), CSRF, SchemaForms with CSP nonces; career profile wizard, seed import, immutable approved versions | `058c764` |
+| E1c | Search policy (regions, work modes, degree rules, compensation, fit weights totalling 100) as a second versioned document | `802a0d1` |
+| E1d | Résumé library: encrypted files, type sniffing, approve/default/retire, private download | `9f8e2ec` |
+| E2a | Opportunity import by URL or paste, JSON-LD reading, deterministic dedup, plain-text snapshots with paragraph IDs | `52cbc1d` |
+| E2b-1 | Spend gate (per-user and site caps, concurrency-safe), per-job model settings, output schema, deterministic scoring | `077a2b5` |
+| E2b-2 | Qualification work queue, assessments, prompt v1 | `94676e4` |
+| E3a | Review decisions, filtered and paged list, in-app alerts | `b98bfa7` |
+| E3b | Application tracking with stages and timeline | `cfe45dd` |
+| E3c | Decrypted JSON export, file-DB upgrade test, these docs | (this commit) |
+
+Design rules that hold across the module (details in `CLAUDE.md`, Routers → `career.py`):
+
+- **Per-user isolation**: every career table has `user_id`, IDs come only from the session, and
+  another user's row is a 404. There is no admin bypass. Tested with two users on every route
+  that takes an ID.
+- **AI is advisory and capped**: every paid call goes through `functions/career/spend.py`
+  (CAREER_AI_ENABLED, per-user pause and cap, site $3/day and $30/month). The model only rates
+  evidence; eligibility and priority are deterministic, and answers citing evidence they weren't
+  given are never stored. The model never sees compensation, excluded employers, home base or
+  citizenship.
+- **Nothing acts on the owner's behalf**: no applications, emails or calendar changes (AC-37).
+
+**Not verified yet:** a live OpenAI call (the strict output schema's acceptance by the chosen
+model). The first real assessment after setting the model and prices should be watched.
+
+**Next:** Release B (E4 worker CLI and scheduled discovery, E5 web discovery, E6 ATS feeds, E7
+alert delivery and metrics), E2c (AI résumé → profile draft), and before inviting anyone: the
+invite prerequisites in `E0_ASSESSMENT.md` section 8 (multi-user login, the Links admin bypass,
+a Notes query audit), plus the admin usage page in section 10. Before release: CSRF tokens on the
+Notes, Links, About and users forms, then moving those forms to pydantic-schemaforms.

@@ -1,0 +1,56 @@
+{% extends "base_app.html" %}
+{% block page_title %}Résumé: {{ resume.version_label }}{% endblock %}
+{% block page_head_title %}{{ resume.version_label }}{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/resumes">Résumés</a> / {{ resume.version_label }}{% endblock %}
+{% block body %}
+{% if message %}
+<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>
+{% endif %}
+{% if resume.text_truncated %}
+<div class="alert alert-warning">
+  Only part of this file's text was read (the first 15 pages or 20,000 characters).
+  The original file is stored whole; assessments will see the partial text.
+</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-body">
+    <dl class="row mb-3">
+      <dt class="col-sm-3">Status</dt><dd class="col-sm-9">{{ resume.status }}</dd>
+      <dt class="col-sm-3">File</dt>
+      <dd class="col-sm-9">{{ resume.safe_filename }} ({{ '%.0f' % (resume.size_bytes / 1024) }} KB{{ ', pasted text' if not resume.has_file else '' }})</dd>
+      <dt class="col-sm-3">Added (UTC)</dt><dd class="col-sm-9">{{ resume.uploaded_at.strftime('%Y-%m-%d %H:%M') if resume.uploaded_at else '' }}</dd>
+      {% if resume.approved_at %}<dt class="col-sm-3">Approved (UTC)</dt><dd class="col-sm-9">{{ resume.approved_at.strftime('%Y-%m-%d %H:%M') }}</dd>{% endif %}
+      {% if resume.retired_at %}<dt class="col-sm-3">Retired (UTC)</dt><dd class="col-sm-9">{{ resume.retired_at.strftime('%Y-%m-%d %H:%M') }}</dd>{% endif %}
+    </dl>
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-outline-secondary btn-sm" href="/career/resumes/{{ resume.pkid }}/download">
+        <i class="fa-solid fa-download fa-fw me-1"></i>Download
+      </a>
+      {% macro action(name, label, style) %}
+      <form method="post" action="/career/resumes/{{ resume.pkid }}/{{ name }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-{{ style }} btn-sm">{{ label }}</button>
+      </form>
+      {% endmacro %}
+      {% if not resume.retired_at %}
+        {% if not resume.approved_at %}
+          {{ action('approve', 'Approve', 'success') }}
+          {{ action('delete', 'Delete', 'outline-danger') }}
+        {% else %}
+          {% if not resume.is_default %}{{ action('default', 'Make default', 'primary') }}{% endif %}
+          {{ action('retire', 'Retire', 'outline-danger') }}
+        {% endif %}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">Extracted text</div>
+  <div class="card-body">
+    <p class="small text-muted">This is what assessments read. Check it before approving.</p>
+    <pre class="mb-0 text-wrap">{{ resume.extracted_text }}</pre>
+  </div>
+</div>
+{% endblock %}

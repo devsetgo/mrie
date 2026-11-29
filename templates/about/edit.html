@@ -73,7 +73,7 @@
                 </a>
             </div>
             <div class="card-body">
-                <form action="/about/edit" method="post">
+                <form action="/about/edit" method="post">{{ csrf_field() }}
                     <div class="mb-3">
                         {# Escaped, no |safe: the browser entity-decodes textarea contents, so autoescape round-trips the stored HTML exactly - same as notes/edit.html. #}
                         <textarea id="content" name="content">{{ content }}</textarea>
@@ -92,6 +92,7 @@
 <script nonce="{{ csp_nonce() }}" src="{{ url_for('statics', path='vendor/trumbowyg-2.27.3/plugins/upload/trumbowyg.upload.min.js') }}?v={{ static_version('vendor/trumbowyg-2.27.3/plugins/upload/trumbowyg.upload.min.js') }}"></script>
 <script nonce="{{ csp_nonce() }}">
   $(document).ready(function() {
+    const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
     $('#content').trumbowyg({
       btns: [
         ['viewHTML'],
@@ -107,6 +108,7 @@
       plugins: {
         upload: {
           serverPath: '/about/upload-image',
+          headers: { 'X-CSRF-Token': csrfToken },
           fileFieldName: 'fileToUpload',
           urlPropertyName: 'url'
         }
@@ -132,7 +134,7 @@
         const response = await fetch('/about/generate-from-resume', {
           method: 'POST',
           body: form,
-          headers: { 'Accept': 'application/json' },
+          headers: { 'Accept': 'application/json', 'X-CSRF-Token': csrfToken },
           credentials: 'same-origin'
         });
         const data = await response.json().catch(() => ({}));

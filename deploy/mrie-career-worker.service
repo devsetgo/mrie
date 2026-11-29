@@ -1,0 +1,20 @@
+# Example only, not installed by anything. Runs one bounded pass of the
+# career worker inside the running app container (spec 12.1). Copy to
+# /etc/systemd/system/, adjust WorkingDirectory, then enable the .timer:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now mrie-career-worker.timer
+# Exit 0 = ran or nothing to do (or the module is off); 1 = systemic
+# failure; 2 = refused (schema not migrated). See deploy/README.md.
+[Unit]
+Description=MRIE career worker (one pass)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/docker/mrie
+# flock skips this tick if the previous one is still running. The worker
+# is safe without it (database leases), it just avoids wasted work.
+ExecStart=/usr/bin/flock -n /run/lock/mrie-career.lock /usr/bin/docker compose exec -T mikeryan python -m src.functions.career.worker --process all --max-runtime 240 --max-items 20
+# Under the 5-minute timer interval, with room for the 240-second pass.
+TimeoutStartSec=280

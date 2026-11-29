@@ -40,7 +40,7 @@
         <div class="alert alert-warning" role="alert">
           <strong>Warning: Deleting a note cannot be undone.</strong>
         </div>
-        <form action="/notes/delete/{{note.pkid}}" method="post">
+        <form action="/notes/delete/{{note.pkid}}" method="post">{{ csrf_field() }}
           <div class="mb-3">
             <div class="form-check form-switch">
               <input type="checkbox" class="form-check-input" id="deleteConfirm" name="deleteConfirm" required>

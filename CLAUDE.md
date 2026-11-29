@@ -38,7 +38,10 @@ Local dev defaults to `DB_DRIVER=sqlite`, a file at
 devcontainer's `postCreateCommand` runs `alembic upgrade head` against it
 on container creation. Set `DB_DRIVER=memory` in `.env` instead for a
 quick, disposable in-memory DB (this is what the automated test suite
-always uses, regardless of `.env` — see `tests/conftest.py`).
+always uses, regardless of `.env` — see `tests/conftest.py`). The test
+suite reads no `.env` at all (`MRIE_ENV_FILE=""`, set in conftest): every
+setting is its default or a conftest placeholder, as in CI, so local
+feature flags like `CAREER_ENABLED` or `CSP_ENFORCE` can't change results.
 
 Run a single test directly (skips pre-commit and coverage/badge generation):
 
@@ -155,6 +158,71 @@ kind.
   `about/edit.html` extends `base_app.html` (admin shell) — the one place
   in the app where a single feature spans both layout roots.
 
+- `career.py` — Career module (`docs/career/`), in progress. Every route
+  depends on `require_module("career")` (`functions/module_access.py`):
+  404 while `CAREER_ENABLED` is off or the user lacks access (admin, or
+  `users.roles["career"] is True`, read from the DB on every request).
+  Career data is **per user, with no admin bypass**: every table has
+  `user_id`, every query filters on the `ModuleUser` the dependency
+  returns, and another user's row is a 404. POST routes also depend on
+  `functions/csrf.py::require_csrf`. Forms are pydantic-schemaforms,
+  with options from `functions/career/forms.py::form_options()` passed to
+  both render and `validate()`. Two-user tests use `tests/helpers.py`
+  (`create_user`, `login_as`). The profile and the search policy are
+  "versioned documents" (draft → approved immutable versions): one
+  `DocumentKind` each in `career.py`, sharing the routes, the templates
+  (`career/document*.html`) and `functions/career/versioned_store.py`.
+  Résumés (`functions/career/resume_service.py`) are stored whole in the
+  DB, encrypted (`encrypt.encrypt_bytes`); their type comes from the file's
+  signature (`resume_text.read_resume`), never the browser, and a résumé's
+  content never changes after upload. Job postings are fetched with
+  `page_fetch.fetch_html()` (the same per-hop address checks as Links) and
+  reduced to plain-text paragraphs (`functions/career/job_text.py`); external
+  HTML is never stored or rendered. Dedup is by deterministic identity only
+  (`opportunity_service.py` docstring); same title + employer is just a
+  "possible duplicate" note. **Every paid model call in the career module
+  goes through `functions/career/spend.py`** (`reserve()` before, `settle()`
+  or `release()` after): it enforces CAREER_AI_ENABLED, per-user pause and
+  cap, and the site's daily/monthly caps. Each career job has its own
+  `CAREER_*_MODEL` setting (Notes keeps `OPENAI_MODEL`), and a model without
+  a `CAREER_MODEL_PRICES` entry is refused. Fit, eligibility and priority are
+  deterministic (`functions/career/scoring.py`); the model only rates evidence.
+  Qualification runs through the work queue (`functions/career/work_queue.py`:
+  lease-claimed items, fenced writes, retries); the prompt is versioned in
+  `functions/career/prompts/` and its hash is stored with each assessment.
+  Scheduled work runs only in the worker CLI
+  (`python -m src.functions.career.worker`, started by the host timer in
+  `deploy/`), never from app startup: two uvicorn workers would both run it.
+  Job feeds (`functions/career/source_service.py`, adapters in
+  `providers.py`) are fetched with `feed_fetch.fetch_feed()`: HTTPS on the
+  provider's allowlisted hosts only, through the same per-hop address
+  checks; a new provider is a new adapter there, never a scraper.
+  Closure (`source_service._track_misses`) is judged only after a
+  complete run, once per opportunity across all its identity rows; a
+  failed or partial run must never count as a miss, and it never
+  changes an application.
+  The metrics page (`functions/career/metrics_service.py`) counts in
+  Python over one user's rows; its module docstring defines the cohorts
+  and the AC-34 rules (no double counting, missing dates out of the
+  sample, a zero denominator is "unavailable").
+  Email alerts (`functions/career/email_service.py`, `mailer.py`) are
+  opt-in per user with a confirmed address. Mail text stays generic (never
+  a job, employer or salary), only the worker sends alerts and digests,
+  and the Mailgun API key / SMTP password are the Docker secrets
+  `mailgun_api_key` / `career_smtp_password`.
+  Web discovery (`functions/career/web_discovery.py`) sends only the
+  user's own query text, takes leads only from the tool's url_citation
+  annotations, and imports a page as a job only after fetching it and
+  finding a posting; everything else is an unverified lead that never
+  alerts.
+  Forwarded job-alert email (`functions/career/inbound_email.py`) arrives
+  at the public `POST /career/inbound/mailgun`; it must stay verified by
+  the Mailgun signature, the private recipient and the confirmed-sender
+  checks, keep only job links (never the body), and answer bare status
+  codes (406 to refuse), never a redirect.
+  A new career table must be added to `functions/career/export_service.py`
+  (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
+
 All of `notes.py`/`web_links.py`/the write endpoints in `about.py` require
 `Depends(check_login)`
 (`src/functions/login_required.py`) except the login/register ceremony
@@ -164,7 +232,13 @@ agnostic to how the session was populated.
 ### Data layer
 - `src/db_tables.py` — SQLAlchemy models (`Users`, `Notes`, `NoteMetrics`,
   `WebLinks`, `Categories`, `Notifications`, `WebAuthnCredentials`,
-  `AboutPage`, `AboutImages`). Notes'
+  `AboutPage`, `AboutImages`, and the career tables `CareerProfiles`,
+  `CareerProfileVersions`, `CareerPolicies`, `CareerPolicyVersions`,
+  `CareerResumes`, `CareerCompanies`, `CareerOpportunities`,
+  `CareerOpportunitySources`, `CareerJobSnapshots`, `CareerAccounts`,
+  `CareerUsageLedger`, `CareerWorkItems`, `CareerAssessments`, `CareerEvents`,
+  `CareerNotificationOutbox`, `CareerApplications`, `CareerSearchSources`,
+  `CareerSearchRuns`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`
@@ -205,12 +279,25 @@ both live in `src/functions/sanitize.py` and fail closed to escaping if
 the package is missing. Anything that acts (re-analysis, AI fix, logout)
 is a `POST` with a `303` redirect, never a `GET`: a cross-site top-level
 `GET` carries `SameSite=Lax` cookies.
+Every `POST` needs the session's CSRF token (`functions/csrf.py`): a form
+includes `{{ csrf_field() }}` (career forms use pydantic-schemaforms or the
+`csrf_token` context value), and `fetch()`/htmx send the `X-CSRF-Token`
+header from `<meta name="csrf-token">` (`base_app.html`; `<body hx-headers>`
+covers htmx). Routes depend on `require_csrf` after the login check
+(`LOGGED_IN_POST` in notes/web_links/about). `tests/test_csrf_forms.py`
+fails for any POST form in a template without the token. Only
+`/csp-report` and the Mailgun webhook (signature-checked) are exempt.
 
 ### Content-Security-Policy
 `src/functions/security_headers.py` sends a CSP with a per-request nonce
 (Report-Only until `CSP_ENFORCE=True`; violations are logged via
 `POST /csp-report`). Every `<script>` tag, inline or not, needs
-`nonce="{{ csp_nonce() }}"`. Never write inline event handlers
+`nonce="{{ csp_nonce() }}"`. pydantic-schemaforms gets the same nonce
+from the `csp_nonces()` context the middleware opens per request; never
+pass it per call or regex it in. Don't set htmx's `inlineScriptNonce`: it
+puts the nonce on every script in every swapped fragment, which defeats the
+policy. A fragment that needs a script (a SchemaForms form) is rendered as
+a full page instead. Never write inline event handlers
 (`onclick="..."`): attach listeners from a nonce'd script. Never load a
 script, stylesheet or font from a CDN: vendor it under
 `static/vendor/<lib>-<version>/` and follow `static/vendor/README.md`
@@ -320,3 +407,31 @@ Vendored libraries go through it too
 - **In-memory SQLite resets on every restart**, including `--reload`
   restarts triggered by file edits — don't be surprised by having to
   re-register a passkey mid-session locally.
+
+## Task routing (Claude Code)
+
+Decide where work runs before starting it. Anything in the main session is
+re-sent on every later turn; a sub-agent's tokens are paid once and only its
+summary comes back.
+
+- **Inline (main session)**, the default: debugging or investigation that
+  needs reasoning as you go, design still open, changes coupled to context
+  already loaded, small targeted edits.
+- **Fresh sub-agent on a cheaper model** (`sonnet`; `haiku` for purely
+  mechanical edits): output you won't need again or work that splits into
+  independent pieces. Log/CI triage, test runs, broad searches, bulk or
+  repetitive edits, scaffolding (including test files once the behaviour is
+  decided), migrations from a written spec, independent review passes, and
+  reading long library docs for a specific answer.
+- **Fork** (inherits the conversation, same model): a side task that needs
+  the context so far but whose tool output shouldn't stay in it.
+
+When delegating, decide the approach first and write a spec the sub-agent
+can follow without design decisions: exact files, what to change, a pattern
+to copy (e.g. `tests/test_career_policy.py` for career route tests),
+constraints (synthetic data only, `tests/helpers.py` for second users), and
+how to verify. Review the diff and run `make test` yourself before reporting
+done. If unsure, do it inline.
+
+Career module slices (`docs/career/E0_ASSESSMENT.md` section 4) are committed
+one per slice as soon as `make test` passes. Never push without asking.

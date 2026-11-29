@@ -21,6 +21,17 @@ from webauthn.helpers.exceptions import (
 
 from src.endpoints import users as users_module
 from src.settings import settings
+from tests.conftest import attach_csrf_header
+
+
+@pytest.fixture
+def client(client):
+    """The plain client, sending the login page's CSRF token like webauthn.js
+    does: the passkey verify endpoints and logout reject a POST without it
+    (missing-token cases are in tests/test_csrf_forms.py)."""
+    attach_csrf_header(client)
+    return client
+
 
 # The global StarletteHTTPException handler (src/app_routes.py) redirects a
 # raised HTTPException to an HTML error page (or straight to /users/login
@@ -418,6 +429,9 @@ def test_login_verify_success_establishes_session_and_updates_credential(
     assert register.status_code == 200
 
     client.post("/users/logout", follow_redirects=False)
+    # Logout cleared the session, token included; the browser would reload
+    # the login page and get a new one.
+    attach_csrf_header(client)
 
     # Same credential ("AAAA" raw ID) used to log in - real credential/user
     # lookup, only the signature check itself is mocked.

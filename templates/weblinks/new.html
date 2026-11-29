@@ -21,7 +21,7 @@
             {# /.card-header #}
             {# form start #}
             <div class="col-12">
-                <form action="/weblinks/new" method="post" enctype="multipart/form-data" hx-indicator=".htmx-indicator">
+                <form action="/weblinks/new" method="post" enctype="multipart/form-data" hx-indicator=".htmx-indicator">{{ csrf_field() }}
                     <div class="mb-2">
                         <div class="row">
                             <div class="col-sm-4">

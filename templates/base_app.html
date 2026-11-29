@@ -4,6 +4,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  {# Read by fetch() calls (webauthn.js, About editor) as the X-CSRF-Token header. #}
+  <meta name="csrf-token" content="{{ csrf_value() }}">
   <title>mikeryan.ie {% block page_title %}{% endblock %}</title>
   {# Applied before any CSS loads, so there is no flash of the wrong theme
        on first paint. Reads the same key admin.js writes to on toggle. #}
@@ -30,7 +32,9 @@
   <link rel="SHORTCUT ICON" href="{{ url_for('statics', path='img/favicon.png') }}">
   <link rel="stylesheet" href="{{ url_for('statics', path='vendor/fontawesome-free-6.7.2/css/all.min.css') }}?v={{ static_version('vendor/fontawesome-free-6.7.2/css/all.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('statics', path='vendor/fontawesome-free-6.7.2/css/v4-shims.min.css') }}?v={{ static_version('vendor/fontawesome-free-6.7.2/css/v4-shims.min.css') }}">
-  {% if plausible_domain and plausible_script_src %}
+  {# Career pages skip analytics: Plausible only sees URLs, but those still
+       say "job search". #}
+  {% if plausible_domain and plausible_script_src and not request.url.path.startswith('/career') %}
   <script nonce="{{ csp_nonce() }}" defer data-domain="{{ plausible_domain }}" src="{{ plausible_script_src }}"></script>
   {% endif %}
   <style>
@@ -39,7 +43,7 @@
   {% block page_stylesheet %}{% endblock %}
 </head>
 
-<body>
+<body hx-headers='{"X-CSRF-Token": "{{ csrf_value() }}"}'>
   {% if dev_fake_login_allowed %}
   <div class="bg-warning text-dark text-center py-1 small fw-bold">
     <i class="fa-solid fa-triangle-exclamation"></i> DEV FAKE LOGIN IS ENABLED — real passkey login can be bypassed. Never leave this on outside local dev.
@@ -74,7 +78,7 @@
             <li><hr class="dropdown-divider"></li>
             {% endif %}
             <li>
-              <form method="post" action="/users/logout">
+              <form method="post" action="/users/logout">{{ csrf_field() }}
                 <button type="submit" class="dropdown-item"><i class="fa-solid fa-right-from-bracket fa-fw me-2"></i>Logout</button>
               </form>
             </li>
@@ -120,6 +124,39 @@
       <a class="list-group-item list-group-item-action{{ ' active' if p == '/weblinks/bulk' else '' }}" href="/weblinks/bulk" data-mdb-ripple-init>
         <i class="fa-solid fa-file-import fa-fw me-2"></i>Bulk Import
       </a>
+      {% if nav_has_module('career') %}
+      <div class="nav-section-title">Career</div>
+      <a class="list-group-item list-group-item-action{{ ' active' if p == '/career' or p == '/career/' else '' }}" href="/career" data-mdb-ripple-init>
+        <i class="fa-solid fa-briefcase fa-fw me-2"></i>Dashboard
+      </a>
+      <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/opportunities') else '' }}" href="/career/opportunities" data-mdb-ripple-init>
+        <i class="fa-solid fa-list-check fa-fw me-2"></i>Opportunities
+      </a>
+      <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/applications') else '' }}" href="/career/applications" data-mdb-ripple-init>
+        <i class="fa-solid fa-paper-plane fa-fw me-2"></i>Applications
+      </a>
+      <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/sources') else '' }}" href="/career/sources" data-mdb-ripple-init>
+        <i class="fa-solid fa-satellite-dish fa-fw me-2"></i>Sources
+      </a>
+      <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/metrics') else '' }}" href="/career/metrics" data-mdb-ripple-init>
+        <i class="fa-solid fa-chart-column fa-fw me-2"></i>Metrics
+      </a>
+      <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/email') else '' }}" href="/career/email" data-mdb-ripple-init>
+        <i class="fa-solid fa-envelope fa-fw me-2"></i>Email alerts
+      </a>
+      <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/profile') else '' }}" href="/career/profile" data-mdb-ripple-init>
+        <i class="fa-solid fa-id-card fa-fw me-2"></i>Profile
+      </a>
+      <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/policy') else '' }}" href="/career/policy" data-mdb-ripple-init>
+        <i class="fa-solid fa-sliders fa-fw me-2"></i>Search Policy
+      </a>
+      <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/resumes') else '' }}" href="/career/resumes" data-mdb-ripple-init>
+        <i class="fa-solid fa-file-lines fa-fw me-2"></i>Résumés
+      </a>
+      <a class="list-group-item list-group-item-action{{ ' active' if p.startswith('/career/export') else '' }}" href="/career/export" data-mdb-ripple-init>
+        <i class="fa-solid fa-download fa-fw me-2"></i>Export
+      </a>
+      {% endif %}
     </div>
   </nav>
   {% endif %}

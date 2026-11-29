@@ -9,13 +9,16 @@ from enum import (
     Enum,  # For creating enumerations, which are a set of symbolic names bound to unique constant values
 )
 from functools import lru_cache  # For caching the results of expensive function calls
-from typing import Optional
+from typing import Literal, Optional
 
 from loguru import logger  # For logging
 from pydantic import (  # For validating data
+    AliasChoices,
+    BaseModel,
     ConfigDict,
     Field,
     SecretStr,
+    field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -47,6 +50,13 @@ _MIN_SESSION_SECRET_KEY_LENGTH = 32
 # pydantic-settings warns on every start about a missing one.
 _SECRETS_DIR = os.environ.get("SECRETS_DIR", "/run/secrets")
 SECRETS_DIR = _SECRETS_DIR if os.path.isdir(_SECRETS_DIR) else None
+
+
+class ModelPrice(BaseModel):
+    """A model's price in USD per million tokens (from OpenAI's pricing page)."""
+
+    input_per_mtok: float = Field(ge=0)
+    output_per_mtok: float = Field(ge=0)
 
 
 class SameSiteEnum(str, Enum):
@@ -185,6 +195,89 @@ class Settings(BaseSettings):
     # browser only reports violations (logged via POST /csp-report) and
     # blocks nothing. Set True once the logs stay quiet in normal use.
     csp_enforce: bool = False
+    # Career module (docs/career/). All off by default: CAREER_ENABLED shows
+    # the module (404 while off); the other two gate paid OpenAI calls and
+    # scheduled discovery, so turning the module on never starts spending.
+    career_enabled: bool = False
+    career_ai_enabled: bool = False
+    career_search_enabled: bool = False
+    # One model per career job, separate from Notes' openai_model. No
+    # defaults: an unset model means that job never calls the API.
+    career_qualification_model: Optional[str] = None
+    career_extraction_model: Optional[str] = None
+    career_triage_model: Optional[str] = None
+    career_discovery_model: Optional[str] = None
+    # Prices per model, as JSON: {"model-id": {"input_per_mtok": 1.25,
+    # "output_per_mtok": 10.0}}. A model without a price is refused, never
+    # called: the spend caps can't be enforced without one.
+    career_model_prices: dict[str, ModelPrice] = Field(default_factory=dict)
+    # Site-wide caps on career AI spend (USD), the admin included.
+    career_monthly_ai_budget_usd: float = Field(30.0, ge=0)
+    career_daily_ai_budget_usd: float = Field(3.0, ge=0)
+    career_max_output_tokens: int = Field(4000, ge=256, le=32000)
+    # Per model call. Kept below the work-item lease (5 minutes) so a slow
+    # call can't outlive the lease and race the worker that retakes it.
+    career_model_timeout_seconds: int = Field(120, ge=10, le=240)
+    # Web discovery (E5a): OpenAI's web search tool bills a fee per search
+    # call on top of tokens. USD per call, from OpenAI's pricing page. Unset =
+    # web discovery is refused, like a model without a price.
+    career_web_search_call_usd: Optional[float] = Field(None, ge=0)
+    # Career email (E7b): off by default. The worker sends alerts and the
+    # daily digest over SMTP; the web app only sends the one-time code and a
+    # test message the user asks for. The password is a Docker secret
+    # (career_smtp_password). Mail text is generic and never names a job.
+    career_email_enabled: bool = False
+    career_smtp_host: Optional[str] = None
+    career_smtp_port: int = Field(587, ge=1, le=65535)
+    # starttls (port 587) or ssl (port 465). Plain-text SMTP isn't offered.
+    career_smtp_security: Literal["starttls", "ssl"] = "starttls"
+    career_smtp_username: Optional[str] = None
+    career_smtp_password: Optional[SecretStr] = None
+    # e.g. "MRIE <no-reply@mikeryan.ie>"
+    career_mail_from: Optional[str] = None
+    career_smtp_timeout_seconds: int = Field(20, ge=5, le=60)
+    # Mailgun's HTTP API, used instead of SMTP when a key and domain are set.
+    # The key is a Docker secret (mailgun_api_key) in production. Only
+    # Mailgun's own US and EU API hosts are accepted.
+    mailgun_api_key: Optional[SecretStr] = None
+    mailgun_domain: Optional[str] = Field(
+        None, validation_alias=AliasChoices("mailgun_domain", "mailgun_sandbox_domain")
+    )
+    mailgun_base_url: Literal[
+        "https://api.mailgun.net", "https://api.eu.mailgun.net"
+    ] = "https://api.mailgun.net"
+
+    # Forwarded job-alert email (E5b): Mailgun receives mail for this domain
+    # (its MX records point at Mailgun) and a route posts each message to
+    # /career/inbound/mailgun, signed with the webhook signing key (Docker
+    # secret mailgun_webhook_signing_key). Unset = the endpoint refuses all.
+    career_inbound_domain: Optional[str] = None
+    mailgun_webhook_signing_key: Optional[SecretStr] = None
+
+    @field_validator(
+        "career_qualification_model",
+        "career_extraction_model",
+        "career_triage_model",
+        "career_discovery_model",
+        "career_smtp_host",
+        "career_smtp_username",
+        "career_mail_from",
+        "mailgun_domain",
+        "career_inbound_domain",
+        mode="before",
+    )
+    @classmethod
+    def blank_model_is_unset(cls, value):  # also blank SMTP/Mailgun values
+        # The env templates ship CAREER_*_MODEL= empty; that means "no model",
+        # not a model called "".
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("mailgun_base_url", mode="before")
+    @classmethod
+    def mailgun_url_without_slash(cls, value):
+        return value.strip().rstrip("/") if isinstance(value, str) else value
 
     @model_validator(mode="before")
     @classmethod
@@ -227,7 +320,9 @@ class Settings(BaseSettings):
         return self
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # MRIE_ENV_FILE="" reads no file: the test suite uses it so a
+        # developer's .env (feature flags, CSP mode) can't change results.
+        env_file=os.environ.get("MRIE_ENV_FILE", ".env") or None,
         env_file_encoding="utf-8",
         secrets_dir=SECRETS_DIR,
         extra="allow",

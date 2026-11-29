@@ -54,7 +54,7 @@
         <div class="alert alert-danger" role="alert">
           <strong>Warning: Deleting a weblink cannot be undone.</strong>
         </div>
-        <form action="/weblinks/delete/{{weblink.pkid}}" method="post">
+        <form action="/weblinks/delete/{{weblink.pkid}}" method="post">{{ csrf_field() }}
           <div class="mb-3">
             <div class="form-check form-switch">
               <input type="checkbox" class="form-check-input" id="deleteConfirm" name="deleteConfirm" required>

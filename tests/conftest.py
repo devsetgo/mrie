@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+import re
 
 # Hard safety guard - must run before src.main (and everything it transitively
 # imports, including src.settings/src.db_init) is ever imported. Settings are
@@ -21,6 +22,20 @@ os.environ["DEV_FAKE_LOGIN_ENABLED"] = "True"
 # otherwise look logged-in on the first request and unauthenticated on the
 # next.
 os.environ["HTTPS_ONLY"] = "False"
+# Never read the developer's .env: its feature flags (CAREER_ENABLED,
+# CSP_ENFORCE, ...) silently changed what ~20 tests saw. Every setting
+# comes from its default or from here, as in CI (no .env there either).
+# setdefault keeps CI's own values; these are placeholders, not secrets.
+os.environ["MRIE_ENV_FILE"] = ""
+for _name, _value in {
+    "PHRASE": "test-phrase-not-a-real-secret",
+    "SALT": "test-salt-not-a-real-secret",
+    "ADMIN_USER": "test-admin",
+    "SESSION_SECRET_KEY": "test-session-secret-not-a-real-secret",
+    "REGISTRATION_BOOTSTRAP_TOKEN": "test-bootstrap-token",
+    "OPENAI_KEY": "test-openai-key-not-a-real-secret",
+}.items():
+    os.environ.setdefault(_name, _value)
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -54,10 +69,30 @@ def client():
 
 
 @pytest.fixture
-def logged_in_client(client):
+def logged_in_client(client, request):
     """A `client` already authenticated as the single admin user via the
     dev-login bypass (forced on above), so tests for login-gated routes don't
     each need to run the full WebAuthn ceremony."""
     response = client.get("/users/dev-login", follow_redirects=False)
     assert response.status_code == 303
+    # The career tests read each form's hidden token themselves and test
+    # missing or foreign tokens on purpose, so they get no default header.
+    if not request.module.__name__.rpartition(".")[2].startswith("test_career"):
+        attach_csrf_header(client)
     return client
+
+
+_CSRF_META = re.compile(r'<meta name="csrf-token" content="([^"]+)">')
+
+
+def attach_csrf_header(client, page: str = "/users/login") -> str:
+    """
+    Sends the session's CSRF token on every later request from this client,
+    as the X-CSRF-Token header (what webauthn.js and htmx do), so tests of
+    POST routes don't each have to read the hidden field. Tests that check
+    the token itself (tests/test_csrf_forms.py) use a client without it.
+    """
+    match = _CSRF_META.search(client.get(page).text)
+    assert match, "no csrf-token meta tag on " + page
+    client.headers["X-CSRF-Token"] = match.group(1)
+    return match.group(1)

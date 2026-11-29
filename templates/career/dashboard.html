@@ -1,0 +1,85 @@
+{% extends "base_app.html" %}
+{% block page_title %}Career{% endblock %}
+{% block page_head_title %}Career{% endblock %}
+{% block page_breadcrumb %} Career{% endblock %}
+{% block body %}
+{% if alerts %}
+<div class="card mb-3 border-success">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span><i class="fa-solid fa-bell fa-fw me-1"></i>New high-priority matches</span>
+    <form method="post" action="/career/alerts/read">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-link btn-sm p-0">Mark all read</button>
+    </form>
+  </div>
+  <ul class="list-group list-group-flush">
+    {% for a in alerts %}
+    <li class="list-group-item d-flex justify-content-between align-items-center">
+      <a href="/career/opportunities/{{ a.opportunity_id }}">{{ a.title }}</a>
+      <form method="post" action="/career/alerts/read">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="alert_id" value="{{ a.pkid }}">
+        <button type="submit" class="btn btn-link btn-sm p-0">Mark read</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% if followups %}
+<div class="card mb-3 border-warning">
+  <div class="card-header"><i class="fa-solid fa-clock fa-fw me-1"></i>Follow-ups due</div>
+  <ul class="list-group list-group-flush">
+    {% for f in followups %}
+    <li class="list-group-item"><a href="/career/applications/{{ f.pkid }}">{{ f.title }}</a>{% if f.company %}, {{ f.company }}{% endif %} <span class="text-muted small">due {{ f.next_followup_at.strftime('%Y-%m-%d') }}</span></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% for kind, state in documents %}
+<div class="card mb-3">
+  <div class="card-body">
+    <h2 class="h5 card-title">{{ kind.title }}</h2>
+    {% if state.active_version_no %}
+    <p class="card-text">Approved, version {{ state.active_version_no }}.{% if state.editing %} You also have an unapproved draft.{% endif %}</p>
+    {% elif state.editing %}
+    <p class="card-text">You have a draft that isn't approved yet. Job assessments need an approved {{ kind.noun }}.</p>
+    {% else %}
+    <p class="card-text">Nothing here yet. Job assessments use your approved {{ kind.noun }}.</p>
+    {% endif %}
+    <a class="btn btn-primary btn-sm" href="{{ kind.url }}">Open {{ kind.noun }}</a>
+  </div>
+</div>
+{% endfor %}
+<div class="card mb-3">
+  <div class="card-body">
+    <h2 class="h5 card-title">Résumés</h2>
+    {% set default = resumes | selectattr('is_default') | first %}
+    {% if resumes %}
+    <p class="card-text">{{ resumes | length }} approved{% if default %}; default: {{ default.version_label }}{% endif %}.</p>
+    {% else %}
+    <p class="card-text">No approved résumé yet. Applications record which version you sent.</p>
+    {% endif %}
+    <a class="btn btn-primary btn-sm" href="/career/resumes">Open résumés</a>
+  </div>
+</div>
+<div class="card">
+  <div class="card-body">
+    <h2 class="h5 card-title">Opportunities</h2>
+    {% if opportunities %}
+    <ul class="mb-2">
+      {% for o in opportunities %}<li><a href="/career/opportunities/{{ o.pkid }}">{{ o.title }}</a>{% if o.company %}, {{ o.company }}{% endif %}</li>{% endfor %}
+    </ul>
+    {% else %}
+    <p class="card-text">No postings yet. Only you can see what you add.</p>
+    {% endif %}
+    <a class="btn btn-primary btn-sm" href="/career/opportunities/new">Add a posting</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/career/opportunities?view=high">High priority</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/career/opportunities?view=shortlisted">Shortlist</a>
+    <ul class="list-unstyled small text-muted mb-0">
+      <li><i class="fa-solid fa-robot fa-fw me-1"></i>AI analysis: {{ 'on' if ai_enabled else 'off' }}</li>
+      <li><i class="fa-solid fa-magnifying-glass fa-fw me-1"></i>Scheduled search: {{ 'on' if search_enabled else 'off' }}</li>
+    </ul>
+  </div>
+</div>
+{% endblock %}

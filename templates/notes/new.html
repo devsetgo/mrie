@@ -20,7 +20,7 @@
       {# form start #}
       <div class="row">
         <div class="col-12">
-          <form action="/notes/new" method="post" enctype="multipart/form-data" hx-indicator=".htmx-indicator">
+          <form action="/notes/new" method="post" enctype="multipart/form-data" hx-indicator=".htmx-indicator">{{ csrf_field() }}
             <div class="input-group mb-5">
               <div class="form-check form-check-inline">
                 <label class="form-check-label" for="positive"><strong>Current Mood: </strong></label>

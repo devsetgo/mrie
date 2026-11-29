@@ -39,7 +39,8 @@ version tag and `latest`, which is what the server pulls.
    printf '%s' 'your-phrase'     | sudo tee phrase     >/dev/null
    printf '%s' 'your-salt'       | sudo tee salt       >/dev/null
    printf '%s' 'sk-...'          | sudo tee openai_key >/dev/null
-   sudo chmod 0444 phrase salt openai_key
+   sudo touch career_smtp_password mailgun_api_key mailgun_webhook_signing_key   # empty until used
+   sudo chmod 0444 phrase salt openai_key career_smtp_password mailgun_api_key mailgun_webhook_signing_key
    ```
 
    `phrase` and `salt` must be exactly the values the notes were encrypted
@@ -82,6 +83,111 @@ After a `make docker-push`:
 ./db-backup.sh         # before any release that adds a migration
 docker compose up -d   # pull_policy: always fetches the newest :latest
 ```
+
+## Enabling the career module
+
+Off by default. The release that adds it carries several migrations, so back up first
+(`./db-backup.sh`). Then, in the server's `.env`:
+
+1. `CAREER_ENABLED=True`, then `docker compose up -d`. `/career` appears for the admin. Set up
+   the profile, search policy and résumés there; nothing is sent anywhere yet.
+2. For AI assessment: `CAREER_QUALIFICATION_MODEL=<model id>` and
+   `CAREER_MODEL_PRICES={"<model id>": {"input_per_mtok": <USD>, "output_per_mtok": <USD>}}`
+   (from OpenAI's pricing page; a model without a price is refused), then
+   `CAREER_AI_ENABLED=True`. The caps `CAREER_MONTHLY_AI_BUDGET_USD` (30) and
+   `CAREER_DAILY_AI_BUDGET_USD` (3) apply site-wide, the admin included.
+3. Assess one job and check its page before relying on it.
+
+To switch it off again, set `CAREER_AI_ENABLED=False` (stops all spending) or
+`CAREER_ENABLED=False` (hides the module). Neither deletes data.
+
+### Scheduled worker (optional)
+
+Assessments run right after you add a job. The worker catches up on anything that was waiting
+(budget, a failed call, a restart), and checks the job boards you follow (Career → Sources)
+when `CAREER_SEARCH_ENABLED=True`. It's one bounded pass,
+started by the host every 5 minutes, never by the web app. Supported boards are Greenhouse, Lever (US and
+EU) and Ashby, read only through their public JSON APIs. The container needs outbound HTTPS to
+`boards-api.greenhouse.io`, `api.lever.co`, `api.eu.lever.co` and `api.ashbyhq.com`. A job a
+board stops listing is marked "may have closed" after two complete checks at least an interval
+apart. Your applications are never changed. Start the pass from the host:
+
+```sh
+sudo cp mrie-career-worker.service mrie-career-worker.timer /etc/systemd/system/
+# edit WorkingDirectory in the .service to this folder's path on the server
+sudo systemctl daemon-reload
+sudo systemctl enable --now mrie-career-worker.timer
+journalctl -u mrie-career-worker.service    # one summary line per pass
+```
+
+Or, with cron instead: `*/5 * * * * cd /opt/docker/mrie && flock -n /run/lock/mrie-career.lock docker compose exec -T mikeryan python -m src.functions.career.worker --max-runtime 240`.
+
+Exit codes: 0 ran or nothing to do (or the module is off), 1 systemic failure, 2 refused because
+the database isn't migrated to the image's version. `--dry-run` shows what would run without
+doing it. **Stop the timer before a deploy that migrates** (`sudo systemctl stop
+mrie-career-worker.timer`), then start it again after the app is up.
+
+### Email alerts (optional)
+
+Career alerts and the daily digest can be emailed. The message is generic ("New item in MRIE,
+sign in to review") and never names a job. Each user enters and confirms their own address on
+Career → Email alerts. To set it up with Mailgun's API:
+
+1. In Mailgun, add a sending domain, e.g. `mg.mikeryan.ie` (or `mikeryan.ie` itself). Add the DNS
+   records it lists (SPF and DKIM TXT records) in Cloudflare. If the domain already has an SPF
+   record, add Mailgun's `include:` to that one record: a domain may have only one. Until it
+   verifies, the sandbox domain works, but only for recipients added and confirmed under
+   "Authorized recipients" in Mailgun.
+2. Put the API key in the secret file, with no newline:
+   `printf '%s' '<key>' | sudo tee /opt/docker/shared/secrets/mailgun_api_key >/dev/null`.
+3. In `.env`:
+   ```sh
+   CAREER_EMAIL_ENABLED=True
+   MAILGUN_DOMAIN=mg.mikeryan.ie
+   MAILGUN_BASE_URL=https://api.mailgun.net     # EU accounts: https://api.eu.mailgun.net
+   CAREER_MAIL_FROM=MRIE <no-reply@mg.mikeryan.ie>   # optional; this is the default
+   ```
+   The From address must be on the domain Mailgun verified.
+4. `docker compose up -d`. Then on Career → Email alerts, enter your address, confirm the code,
+   and press "Send a test email". The worker (above) sends the alerts and digests, so its timer
+   must be running. The page lists recent email and why any failed.
+
+Any other SMTP service works instead: leave `MAILGUN_DOMAIN` empty and set the
+`CAREER_SMTP_*` values and the `career_smtp_password` secret (see `.env.pre-prd`). The container
+needs outbound HTTPS to Mailgun (or the SMTP port). Turn email off with
+`CAREER_EMAIL_ENABLED=False`: queued mail waits, and alerts older than 48 hours expire unsent.
+
+### Forwarded job-alert email (optional)
+
+Job-alert emails (LinkedIn, Indeed, employers) forwarded from your confirmed address become
+jobs or leads. Nothing reads a mailbox: Mailgun receives the forwarded mail and posts it to the
+site. One Mailgun route serves every user.
+
+1. **DNS (Cloudflare)**: MX records for `mikeryan.ie` pointing to `mxa.mailgun.org` and
+   `mxb.mailgun.org` (priority 10 each, DNS only). Mailgun then receives all mail for the domain
+   and drops anything no route matches. Also add DMARC if missing: TXT `_dmarc` with
+   `v=DMARC1; p=none;`.
+2. **Signing key**: copy the "HTTP webhook signing key" from Mailgun's API security settings
+   into the secret file, with no newline:
+   `printf '%s' '<key>' | sudo tee /opt/docker/shared/secrets/mailgun_webhook_signing_key >/dev/null`.
+3. **`.env`**: `CAREER_INBOUND_DOMAIN=mikeryan.ie`, then `docker compose up -d`.
+4. **The route** (once, from any machine, with the API key):
+   ```sh
+   curl -s --user "api:<api key>" https://api.mailgun.net/v3/routes \
+     -F priority=0 -F description="MRIE job alerts" \
+     -F expression='match_recipient("jobs-.*@mikeryan.ie")' \
+     -F action='forward("https://mikeryan.ie/career/inbound/mailgun")' \
+     -F action='stop()'
+   ```
+5. **In the app**: confirm your address on Career → Email alerts, then on Career → Sources
+   press "Create my forwarding address" and copy it.
+6. **In Outlook** (on the confirmed address): a rule for the job-alert senders with the action
+   **Forward to** that address. Use "Forward", not "Redirect": a redirected message keeps the
+   original sender and is refused.
+
+The Sources page shows the last refused message's reason (not from your address, SPF/DKIM
+failed, no job links). The worker checks the links on its next pass. Turn it off by emptying
+`CAREER_INBOUND_DOMAIN`: the endpoint then refuses everything, and Mailgun doesn't retry a refusal.
 
 ## Backups
 

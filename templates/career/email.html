@@ -1,0 +1,80 @@
+{% extends "base_app.html" %}
+{% block page_title %}Email alerts{% endblock %}
+{% block page_head_title %}Email alerts{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / Email alerts{% endblock %}
+{% block body %}
+{% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
+{% if not email_on %}
+<div class="alert alert-secondary">Email is switched off on this site (CAREER_EMAIL_ENABLED). You can still see alerts on the <a href="/career">dashboard</a>.</div>
+{% endif %}
+<p class="text-muted">Get an email when there's a new high-priority match, and optionally a daily summary. Emails never name the job, employer or salary: they say there's something new and link to this site, where you sign in to see it.</p>
+
+<div class="card mb-4">
+  <div class="card-header">Your address</div>
+  <div class="card-body">
+    {% if status.address %}
+    <p class="mb-3">
+      <strong>{{ status.address }}</strong>
+      {% if status.verified %}<span class="badge bg-success">confirmed</span>{% else %}<span class="badge bg-warning text-dark">not confirmed</span>{% endif %}
+    </p>
+    {% endif %}
+    {{ address_html | safe }}
+    {% if code_html %}
+    <hr>
+    <p class="mb-2">Enter the 6-digit code we sent to {{ status.address }}. It expires 15 minutes after it was sent.</p>
+    {{ code_html | safe }}
+    {% endif %}
+    {% if status.address %}
+    <form method="post" action="/career/email/remove" class="mt-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-outline-danger btn-sm">Remove address and stop all email</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if status.verified %}
+<div class="card mb-4">
+  <div class="card-header">What to send</div>
+  <div class="card-body">
+    <p class="text-muted small">Hours are in your time zone ({{ timezone }}). Quiet hours hold email until they end; the daily summary is only sent when it has something in it.</p>
+    {{ prefs_html | safe }}
+    <form method="post" action="/career/email/test" class="mt-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-outline-primary btn-sm">Send a test email</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span>Recent email</span>
+    {% if deliveries | selectattr('state', 'equalto', 'failed') | list %}
+    <form method="post" action="/career/email/retry">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-link btn-sm p-0">Retry failed</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if deliveries %}
+  <div class="table-responsive">
+    <table class="table table-sm mb-0">
+      <thead><tr><th scope="col">Queued (UTC)</th><th scope="col">What</th><th scope="col">Status</th><th scope="col">Note</th></tr></thead>
+      <tbody>
+        {% for d in deliveries %}
+        <tr>
+          <td class="small">{{ d.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td>{{ event_labels.get(d.event_type, d.event_type) }}</td>
+          <td>{{ state_labels.get(d.state, d.state) }}{% if d.delivered_at and d.state == 'sent' %} <span class="text-muted small">{{ d.delivered_at.strftime('%H:%M') }}</span>{% endif %}</td>
+          <td class="small text-muted">{% if d.last_error_code %}{{ error_labels.get(d.last_error_code, error_labels['other']) }}{% if d.attempts %} (tried {{ d.attempts }}×){% endif %}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body text-muted">Nothing sent yet.</div>
+  {% endif %}
+</div>
+{% endblock %}

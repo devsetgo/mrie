@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.endpoints import about, notes, users, web_links
+from src.endpoints import about, career, notes, users, web_links
 from src.functions.security_headers import (
     CSP_REPORT_MAX_BYTES,
     CSP_REPORT_PATH,
@@ -63,6 +63,11 @@ def create_routes(app: FastAPI) -> NoReturn:
     )
     app.include_router(
         about.router, prefix="/about", tags=["about"], include_in_schema=False
+    )
+    # Always mounted: require_module("career") answers 404 while
+    # CAREER_ENABLED is off, so tests can switch it on without a new app.
+    app.include_router(
+        career.router, prefix="/career", tags=["career"], include_in_schema=False
     )
 
     t0 = time.time()

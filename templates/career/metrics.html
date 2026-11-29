@@ -1,0 +1,136 @@
+{% extends "base_app.html" %}
+{% block page_title %}Career metrics{% endblock %}
+{% block page_head_title %}Career metrics{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / Metrics{% endblock %}
+{% macro pct(rate) %}{% if rate.percent is none %}<span class="text-muted">unavailable</span>{% else %}{{ '%.0f' % rate.percent }}%{% endif %} <span class="text-muted small">({{ rate.numerator }} of {{ rate.denominator }})</span>{% endmacro %}
+{% macro days(value) %}{% if value is none %}—{% elif value < 1 %}{{ '%.0f' % (value * 24) }} h{% else %}{{ '%.1f' % value }} d{% endif %}{% endmacro %}
+{% macro spread_row(label, s) %}
+<tr>
+  <th scope="row" class="fw-normal">{{ label }}</th>
+  <td>{{ days(s.median_days) }}</td>
+  <td>{{ days(s.p90_days) }}</td>
+  <td>{{ s.count }}{% if s.missing %} <span class="text-muted small">({{ s.missing }} without a date left out)</span>{% endif %}{% if s.dropped %} <span class="text-muted small">({{ s.dropped }} with dates out of order left out)</span>{% endif %}</td>
+</tr>
+{% endmacro %}
+{% block body %}
+<form method="get" action="/career/metrics" class="d-flex align-items-center gap-2 mb-3">
+  <label for="days" class="form-label mb-0">Window</label>
+  <select id="days" name="days" class="form-select form-select-sm w-auto">
+    {% for value, label in windows.items() %}<option value="{{ value }}"{% if value == m.days %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  <button type="submit" class="btn btn-outline-primary btn-sm">Show</button>
+</form>
+
+<div class="card mb-4">
+  <div class="card-header">Search funnel</div>
+  <div class="card-body">
+    <p class="text-muted small mb-2">Each job counted once, at every step it reached, for jobs first seen {{ 'since ' ~ m.since.strftime('%Y-%m-%d') if m.since else 'at any time' }}.</p>
+    {% set top = m.funnel[0][2] %}
+    <table class="table table-sm align-middle mb-0">
+      <tbody>
+        {% for key, label, count in m.funnel %}
+        <tr>
+          <th scope="row" class="fw-normal w-25">{{ label }}</th>
+          <td class="w-50"><div class="progress" role="presentation" style="height: .75rem"><div class="progress-bar" style="width: {{ (100 * count / top) | round(1) if top else 0 }}%"></div></div></td>
+          <td class="text-end">{{ count }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-6">
+    <div class="card h-100">
+      <div class="card-header">Applications</div>
+      <div class="card-body">
+        <p class="text-muted small mb-2">Applications submitted {{ 'since ' ~ m.since.strftime('%Y-%m-%d') if m.since else 'at any time' }}: {{ m.applications }}, to {{ m.applied_jobs }} job{{ '' if m.applied_jobs == 1 else 's' }}.</p>
+        <table class="table table-sm mb-0">
+          <tbody>
+            <tr><th scope="row" class="fw-normal">Employer responded</th><td>{{ pct(m.response_rate) }}</td></tr>
+            <tr><th scope="row" class="fw-normal">Reached an interview</th><td>{{ pct(m.interview_rate) }}</td></tr>
+            <tr><th scope="row" class="fw-normal">Interview from a referral</th><td>{{ pct(m.referral_interview_rate) }}</td></tr>
+            <tr><th scope="row" class="fw-normal">Rejected</th><td>{{ m.rejected }}</td></tr>
+            <tr><th scope="row" class="fw-normal">Closed with no response</th><td>{{ m.no_response }}</td></tr>
+            <tr><th scope="row" class="fw-normal">Waiting to hear back</th><td>{{ m.awaiting }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card h-100">
+      <div class="card-header">Timings</div>
+      <div class="card-body">
+        <table class="table table-sm mb-2">
+          <thead><tr><th scope="col"></th><th scope="col">Median</th><th scope="col">90th percentile</th><th scope="col">Sample</th></tr></thead>
+          <tbody>
+            {{ spread_row("Found to applied", m.discovery_to_application) }}
+            {{ spread_row("Applied to first response", m.application_to_response) }}
+            {{ spread_row("Posted to found", m.posting_to_discovery) }}
+          </tbody>
+        </table>
+        <p class="text-muted small mb-0">"Posted to found" uses only dates taken from the posting itself: {{ pct(m.posted_date_coverage) }} of the jobs found have one.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header">Sources</div>
+  {% if m.sources %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th scope="col">Source</th>
+          <th scope="col" class="text-end" title="Jobs this source found before any other">Found first</th>
+          <th scope="col" class="text-end" title="Jobs this source listed, whoever found them first">Listed</th>
+          <th scope="col" class="text-end">High priority</th>
+          <th scope="col" class="text-end">Applied</th>
+          <th scope="col">Runs</th>
+          <th scope="col">Last success</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in m.sources %}
+        <tr{% if s.provider and not s.enabled %} class="text-muted"{% endif %}>
+          <td>{{ s.label }}{% if s.stale %} <span class="badge bg-warning text-dark">stale</span>{% endif %}{% if s.provider and not s.enabled %} (disabled){% endif %}</td>
+          <td class="text-end">{{ s.first_source }}</td>
+          <td class="text-end">{{ s.listed }}</td>
+          <td class="text-end">{{ s.high }}</td>
+          <td class="text-end">{{ s.applied }}</td>
+          <td class="small">{% if s.provider %}{% if s.runs %}{% for outcome, n in s.runs | dictsort %}{{ n }} {{ outcome }}{{ ', ' if not loop.last }}{% endfor %}<br>{{ s.fetched }} jobs read, {{ s.new }} new{% if s.parse_errors %}, {{ s.parse_errors }} unreadable{% endif %}{% if s.deferred %}, {{ s.deferred }} deferred{% endif %}{% if s.run_time and s.run_time.median_days is not none %}<br>median run {{ '%.1f' % (s.run_time.median_days * 86400) }} s{% endif %}{% else %}none{% endif %}{% else %}—{% endif %}</td>
+          <td class="small">{% if s.provider %}{{ s.last_success_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if s.last_success_at else 'never' }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer text-muted small">"Found first" adds up to the jobs found in the window; "Listed" can add up to more, because one job can be on more than one source. A source is stale when it hasn't succeeded in three of its intervals. A job pasted by hand and later listed by a feed counts for the feed.</div>
+  {% else %}
+  <div class="card-body text-muted">No jobs or sources yet.</div>
+  {% endif %}
+</div>
+
+<div class="card mb-4">
+  <div class="card-header">AI usage</div>
+  {% if m.usage %}
+  <div class="table-responsive">
+    <table class="table table-sm mb-0">
+      <thead><tr><th scope="col">Job</th><th scope="col">Model</th><th scope="col" class="text-end">Calls</th><th scope="col" class="text-end">Cost (USD)</th></tr></thead>
+      <tbody>
+        {% for u in m.usage %}
+        <tr><td>{{ u.operation }}</td><td><code>{{ u.model }}</code></td><td class="text-end">{{ u.calls }}</td><td class="text-end">{{ '%.4f' % (u.micros / 1000000) }}</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><th scope="row" colspan="3">Total</th><td class="text-end">{{ '%.4f' % (m.usage_micros / 1000000) }}</td></tr></tfoot>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body text-muted">No AI calls in this window.</div>
+  {% endif %}
+  <div class="card-footer text-muted small">AI is {{ 'on' if ai_enabled else 'off' }} on this site; the site's monthly cap is ${{ '%.2f' % monthly_budget }}. Calls still running or with an unknown outcome are counted at their reserved cost.</div>
+</div>
+{% endblock %}

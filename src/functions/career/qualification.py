@@ -1,0 +1,246 @@
+# -*- coding: utf-8 -*-
+"""
+One qualification call: the input envelope (spec 10.2), the model request
+and strict parsing of the answer (spec 10.3).
+
+What the model sees: the job's fields and numbered paragraphs, the approved
+profile as citable facts, what the candidate is looking for (role titles,
+responsibilities, industries), and the approved résumé labels. What it never
+sees: contact details, compensation figures, excluded employers, work
+eligibility beyond the stated facts, or anything from Notes. Compensation and
+exclusions are applied locally by scoring.py.
+
+Profile items that aren't employment facts (education, leadership numbers,
+skills) are given IDs c1, c2, ... so they can be cited too. Employment facts
+keep their stable f-... IDs. No tools are enabled, and store=False.
+
+Author:
+    Mike Ryan
+    MIT Licensed
+"""
+
+import copy
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from openai.lib._pydantic import to_strict_json_schema
+
+from ..ai import require_client
+from .policy_domain import SearchPolicyV1
+from .profile_domain import CareerProfileV1
+from .qualification_schema import SCHEMA_VERSION, QualificationOutput
+
+PROMPT_VERSION = "v1"
+PROMPT = (Path(__file__).parent / "prompts" / "qualification_v1.txt").read_text(
+    encoding="utf-8"
+)
+PROMPT_HASH = hashlib.sha256(PROMPT.encode("utf-8")).hexdigest()
+PROVIDER = "openai"
+
+
+def _without_string_lengths(schema: Any) -> Any:
+    """
+    The schema sent to the API, minus maxLength (not every model accepts it
+    in strict mode). The answer is still validated against the full model,
+    limits included, before anything is stored.
+    """
+    if isinstance(schema, dict):
+        return {
+            k: _without_string_lengths(v) for k, v in schema.items() if k != "maxLength"
+        }
+    if isinstance(schema, list):
+        return [_without_string_lengths(v) for v in schema]
+    return schema
+
+
+WIRE_SCHEMA = _without_string_lengths(
+    copy.deepcopy(to_strict_json_schema(QualificationOutput))
+)
+
+
+@dataclass(frozen=True)
+class Envelope:
+    payload: dict
+    paragraph_ids: frozenset[str]
+    fact_ids: frozenset[str]
+    resume_labels: frozenset[str]
+
+    @property
+    def text(self) -> str:
+        return json.dumps(self.payload, ensure_ascii=False, separators=(",", ":"))
+
+    @property
+    def input_hash(self) -> str:
+        return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+
+
+def _add_fact(facts: list[dict], context: str, statement: str) -> None:
+    """An owner-confirmed fact; the id is the next free "cN"."""
+    facts.append(
+        {
+            "id": f"c{len(facts) + 1}",
+            "context": context,
+            "statement": statement,
+            "verification": "owner_confirmed",
+        }
+    )
+
+
+def _employment_facts(profile: CareerProfileV1, facts: list[dict]) -> None:
+    for role in profile.employment:
+        context = (
+            f"{role.title}, {role.employer} ({role.start} to {role.end or 'present'})"
+        )
+        if role.responsibilities:
+            _add_fact(facts, context, f"Responsibilities: {role.responsibilities}")
+        for fact in role.facts:
+            facts.append(
+                {
+                    "id": fact.id,
+                    "context": context,
+                    "statement": fact.statement,
+                    "verification": fact.verification,
+                }
+            )
+
+
+def _leadership_facts(profile: CareerProfileV1, facts: list[dict]) -> None:
+    lead = profile.leadership
+    for label, value in (
+        ("Current organization size", lead.current_team_size),
+        ("Largest organization led", lead.peak_org_size),
+        ("Direct reports", lead.current_direct_reports),
+        ("Managers reporting", lead.managers_reporting),
+        ("Reports to", lead.reporting_level),
+        ("Investment authority", lead.investment_authority),
+        ("Roadmap ownership", lead.roadmap_ownership),
+        ("Vendor and contract authority", lead.vendor_authority),
+    ):
+        if value is not None:
+            _add_fact(facts, "Leadership", f"{label}: {value}")
+    if lead.annual_budget_minor is not None:
+        _add_fact(
+            facts,
+            "Leadership",
+            f"Annual budget owned: {lead.annual_budget_minor // 100:,} {lead.budget_currency}",
+        )
+
+
+def _background_facts(profile: CareerProfileV1, facts: list[dict]) -> None:
+    for e in profile.education:
+        parts = [e.degree, e.discipline, e.institution, e.status.replace("_", " ")]
+        _add_fact(facts, "Education", ", ".join(p for p in parts if p))
+    for group in profile.skill_groups:
+        if group.skills:
+            _add_fact(facts, f"Skills: {group.category}", ", ".join(group.skills))
+    for label, values in (
+        ("Industries", profile.industries),
+        ("Transferable competencies", profile.competencies),
+        ("Projects", profile.projects),
+    ):
+        if values:
+            _add_fact(facts, label, ", ".join(values))
+
+
+def _profile_facts(profile: CareerProfileV1) -> list[dict]:
+    facts: list[dict] = []
+    _employment_facts(profile, facts)
+    if profile.professional_summary:
+        _add_fact(facts, "Professional summary", profile.professional_summary)
+    _leadership_facts(profile, facts)
+    _background_facts(profile, facts)
+    if profile.work_eligibility.security_clearance:
+        _add_fact(
+            facts, "Security clearance", profile.work_eligibility.security_clearance
+        )
+    return facts
+
+
+def build_envelope(
+    *,
+    job: dict,
+    paragraphs: list[dict],
+    profile: CareerProfileV1,
+    policy: SearchPolicyV1,
+    resume_labels: list[str],
+) -> Envelope:
+    """job: title, company, location, work_mode, requisition_id (no URLs)."""
+    facts = _profile_facts(profile)
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "rubric_version": PROMPT_VERSION,
+        "job": {**job, "paragraphs": paragraphs},
+        "candidate": {"facts": facts},
+        "search_focus": {
+            "role_titles": list(policy.roles.role_aliases),
+            "responsibilities": list(policy.roles.responsibility_keywords),
+            "industry_preference": policy.roles.industry_preference,
+        },
+        "approved_resumes": resume_labels or None,
+    }
+    return Envelope(
+        payload=payload,
+        paragraph_ids=frozenset(p["id"] for p in paragraphs),
+        fact_ids=frozenset(f["id"] for f in facts),
+        resume_labels=frozenset(resume_labels),
+    )
+
+
+class InvalidModelOutput(ValueError):
+    """
+    The answer wasn't valid against the output schema. The call was still
+    made and billed, so it carries the usage for spend.settle().
+    """
+
+    def __init__(self, message: str, input_tokens: int, output_tokens: int):
+        super().__init__(message)
+        self.input_tokens = input_tokens
+        self.output_tokens = output_tokens
+
+
+@dataclass(frozen=True)
+class ModelAnswer:
+    output: QualificationOutput
+    input_tokens: int
+    output_tokens: int
+
+
+async def call_model(
+    model: str,
+    envelope: Envelope,
+    max_output_tokens: int,
+    timeout_seconds: float = 120,
+) -> ModelAnswer:
+    """
+    One Responses API call with a strict JSON schema, no tools, store=False.
+    Raises openai errors as they come (the caller retries) and
+    InvalidModelOutput for an answer that doesn't parse.
+    """
+    client = require_client("career qualification")
+    response = await client.responses.create(
+        model=model,
+        instructions=PROMPT,
+        input=envelope.text,
+        text={
+            "format": {
+                "type": "json_schema",
+                "name": "qualification",
+                "schema": WIRE_SCHEMA,
+                "strict": True,
+            }
+        },
+        max_output_tokens=max_output_tokens,
+        store=False,
+        timeout=timeout_seconds,
+    )
+    usage = getattr(response, "usage", None)
+    input_tokens = getattr(usage, "input_tokens", 0) or 0
+    output_tokens = getattr(usage, "output_tokens", 0) or 0
+    try:
+        output = QualificationOutput.model_validate_json(response.output_text)
+    except ValueError as exc:
+        raise InvalidModelOutput(str(exc)[:200], input_tokens, output_tokens) from exc
+    return ModelAnswer(output, input_tokens, output_tokens)

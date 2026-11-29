@@ -1,0 +1,14 @@
+{% extends "base_app.html" %}
+{% block page_title %}Export career data{% endblock %}
+{% block page_head_title %}Export career data{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / Export{% endblock %}
+{% block body %}
+<div class="card mb-3">
+  <div class="card-body">
+    <p>Download everything the career module holds for you as one JSON file: your profile and search policy (drafts and every approved version), résumés, employers, saved jobs with their text, assessments, decisions, applications and their timelines, and your AI usage.</p>
+    <p class="mb-0">It's decrypted, so keep it somewhere private. It's built when you press Export and isn't kept on the server. It contains no passwords or keys.</p>
+  </div>
+</div>
+{# Library output: it escapes every value it renders. #}
+<div class="card"><div class="card-body">{{ form_html | safe }}</div></div>
+{% endblock %}

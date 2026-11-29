@@ -34,7 +34,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import webauthn
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse, Response
 from loguru import logger
 from sqlalchemy import Select, insert, update
@@ -56,6 +56,7 @@ from webauthn.helpers.structs import (
 )
 
 from ..db_tables import Users, WebAuthnCredentials
+from ..functions.csrf import require_csrf
 from ..functions.db_guards import is_db_error, safe_list, safe_record
 from ..resources import db_ops, templates
 from ..settings import settings
@@ -187,6 +188,7 @@ async def login_options(request: Request):
         400: {"description": "No pending challenge, or a malformed passkey response"},
         401: {"description": "Unknown, unverified, or non-admin passkey"},
     },
+    dependencies=[Depends(require_csrf)],
 )
 async def login_verify(request: Request):
     """
@@ -329,6 +331,7 @@ async def register_options(request: Request):
         403: {"description": "Registration is closed"},
         500: {"description": "Failed to provision the admin user or store the passkey"},
     },
+    dependencies=[Depends(require_csrf)],
 )
 async def register_verify(request: Request):
     if not await registration_authorized(request):
@@ -380,7 +383,7 @@ async def register_verify(request: Request):
 
 
 # POST so another site can't log the admin out with a link or an <img>.
-@router.post("/logout")
+@router.post("/logout", dependencies=[Depends(require_csrf)])
 async def logout(request: Request):
     user_identifier = request.session.get("user_identifier", None)
     request.session.clear()

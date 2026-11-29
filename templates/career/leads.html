@@ -1,0 +1,34 @@
+{% extends "base_app.html" %}
+{% block page_title %}Leads to review{% endblock %}
+{% block page_head_title %}Leads to review{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/sources">Sources</a> / Leads{% endblock %}
+{% block body %}
+{% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
+<p class="text-muted">Pages a web search cited that couldn't be confirmed as job postings: the page couldn't be read, or didn't look like a posting. They aren't jobs until you import one, and they never raise alerts. Import adds it like a pasted link; dismiss means it won't be suggested again.</p>
+<div class="card">
+  {% if leads %}
+  <ul class="list-group list-group-flush">
+    {% for lead in leads %}
+    <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div class="text-break">
+        <a href="{{ lead.url | safe_href }}" rel="noopener noreferrer nofollow" target="_blank">{{ lead.title or lead.url }}</a>
+        <div class="small text-muted">{{ reasons.get(lead.reason, lead.reason) }}{% if lead.source_name %} · {{ lead.source_name }}{% endif %} · first seen {{ lead.first_seen_at.strftime('%Y-%m-%d') }}{% if lead.times_seen > 1 %} · found {{ lead.times_seen }} times{% endif %}</div>
+      </div>
+      <div class="d-flex gap-1">
+        <form method="post" action="/career/leads/{{ lead.pkid }}/import">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn btn-primary btn-sm">Import</button>
+        </form>
+        <form method="post" action="/career/leads/{{ lead.pkid }}/dismiss">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn btn-outline-secondary btn-sm">Dismiss</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="card-body text-muted">No leads to review.</div>
+  {% endif %}
+</div>
+{% endblock %}
