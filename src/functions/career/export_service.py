@@ -37,6 +37,7 @@ from ...db_tables import (
     CareerCompanies,
     CareerEmailSettings,
     CareerEvents,
+    CareerInboundMessages,
     CareerJobSnapshots,
     CareerLeads,
     CareerNotificationOutbox,
@@ -74,6 +75,7 @@ EXPORTED_TABLES = {
     "search_sources": CareerSearchSources,
     "search_runs": CareerSearchRuns,
     "leads": CareerLeads,
+    "inbound_messages": CareerInboundMessages,
 }
 NOT_EXPORTED = {
     CareerWorkItems,
@@ -93,6 +95,7 @@ _JSON_COLUMNS = {
     "encrypted_result",
     "encrypted_eligibility_reasons",
     "encrypted_details",
+    "encrypted_links",
 }
 _FILE_COLUMN = "encrypted_file_bytes"
 DECRYPT_FAILED = {"error": "could not be decrypted with this server's key"}

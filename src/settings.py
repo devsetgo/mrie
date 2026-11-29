@@ -247,6 +247,13 @@ class Settings(BaseSettings):
         "https://api.mailgun.net", "https://api.eu.mailgun.net"
     ] = "https://api.mailgun.net"
 
+    # Forwarded job-alert email (E5b): Mailgun receives mail for this domain
+    # (its MX records point at Mailgun) and a route posts each message to
+    # /career/inbound/mailgun, signed with the webhook signing key (Docker
+    # secret mailgun_webhook_signing_key). Unset = the endpoint refuses all.
+    career_inbound_domain: Optional[str] = None
+    mailgun_webhook_signing_key: Optional[SecretStr] = None
+
     @field_validator(
         "career_qualification_model",
         "career_extraction_model",
@@ -256,6 +263,7 @@ class Settings(BaseSettings):
         "career_smtp_username",
         "career_mail_from",
         "mailgun_domain",
+        "career_inbound_domain",
         mode="before",
     )
     @classmethod

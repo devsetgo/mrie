@@ -861,6 +861,32 @@ class CareerLeads(schema_base, async_db.Base):
     key_version = Column(Integer, nullable=False, default=1)
 
 
+class CareerInboundMessages(schema_base, async_db.Base):
+    """
+    A forwarded job-alert email (spec 8.3, E5b), reduced to its job links on
+    arrival: no body, subject or headers are kept. The worker checks the
+    links later. message_hash dedupes Mailgun's retries and re-forwards.
+    """
+
+    __tablename__ = "career_inbound_messages"
+    __table_args__ = (
+        UniqueConstraint("user_id", "message_hash", name="uq_career_inbound_message"),
+        {"comment": "Forwarded job-alert emails, as job links"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    source_id = Column(
+        String, ForeignKey("career_search_sources.pkid"), nullable=False, index=True
+    )
+    message_hash = Column(String(64), nullable=False)
+    received_at = Column(DateTime, nullable=False)
+    encrypted_links = Column(LargeBinary, nullable=False)  # JSON [[url, title], ...]
+    link_count = Column(Integer, nullable=False)
+    state = Column(String(20), nullable=False, default="pending", index=True)
+    processed_at = Column(DateTime, nullable=True)
+    key_version = Column(Integer, nullable=False, default=1)
+
+
 class CareerEmailSettings(schema_base, async_db.Base):
     """
     Where and when a user's career alerts are emailed (spec 13.1, E7b).

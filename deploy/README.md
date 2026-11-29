@@ -39,8 +39,8 @@ version tag and `latest`, which is what the server pulls.
    printf '%s' 'your-phrase'     | sudo tee phrase     >/dev/null
    printf '%s' 'your-salt'       | sudo tee salt       >/dev/null
    printf '%s' 'sk-...'          | sudo tee openai_key >/dev/null
-   sudo touch career_smtp_password mailgun_api_key   # empty until email alerts are set up
-   sudo chmod 0444 phrase salt openai_key career_smtp_password mailgun_api_key
+   sudo touch career_smtp_password mailgun_api_key mailgun_webhook_signing_key   # empty until used
+   sudo chmod 0444 phrase salt openai_key career_smtp_password mailgun_api_key mailgun_webhook_signing_key
    ```
 
    `phrase` and `salt` must be exactly the values the notes were encrypted
@@ -156,6 +156,38 @@ Any other SMTP service works instead: leave `MAILGUN_DOMAIN` empty and set the
 `CAREER_SMTP_*` values and the `career_smtp_password` secret (see `.env.pre-prd`). The container
 needs outbound HTTPS to Mailgun (or the SMTP port). Turn email off with
 `CAREER_EMAIL_ENABLED=False`: queued mail waits, and alerts older than 48 hours expire unsent.
+
+### Forwarded job-alert email (optional)
+
+Job-alert emails (LinkedIn, Indeed, employers) forwarded from your confirmed address become
+jobs or leads. Nothing reads a mailbox: Mailgun receives the forwarded mail and posts it to the
+site. One Mailgun route serves every user.
+
+1. **DNS (Cloudflare)**: MX records for `mikeryan.ie` pointing to `mxa.mailgun.org` and
+   `mxb.mailgun.org` (priority 10 each, DNS only). Mailgun then receives all mail for the domain
+   and drops anything no route matches. Also add DMARC if missing: TXT `_dmarc` with
+   `v=DMARC1; p=none;`.
+2. **Signing key**: copy the "HTTP webhook signing key" from Mailgun's API security settings
+   into the secret file, with no newline:
+   `printf '%s' '<key>' | sudo tee /opt/docker/shared/secrets/mailgun_webhook_signing_key >/dev/null`.
+3. **`.env`**: `CAREER_INBOUND_DOMAIN=mikeryan.ie`, then `docker compose up -d`.
+4. **The route** (once, from any machine, with the API key):
+   ```sh
+   curl -s --user "api:<api key>" https://api.mailgun.net/v3/routes \
+     -F priority=0 -F description="MRIE job alerts" \
+     -F expression='match_recipient("jobs-.*@mikeryan.ie")' \
+     -F action='forward("https://mikeryan.ie/career/inbound/mailgun")' \
+     -F action='stop()'
+   ```
+5. **In the app**: confirm your address on Career → Email alerts, then on Career → Sources
+   press "Create my forwarding address" and copy it.
+6. **In Outlook** (on the confirmed address): a rule for the job-alert senders with the action
+   **Forward to** that address. Use "Forward", not "Redirect": a redirected message keeps the
+   original sender and is refused.
+
+The Sources page shows the last refused message's reason (not from your address, SPF/DKIM
+failed, no job links). The worker checks the links on its next pass. Turn it off by emptying
+`CAREER_INBOUND_DOMAIN`: the endpoint then refuses everything, and Mailgun doesn't retry a refusal.
 
 ## Backups
 

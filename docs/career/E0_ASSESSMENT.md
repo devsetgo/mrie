@@ -614,8 +614,7 @@ is still to be chosen.
 
 ## 25. E5a as built (2026-11-29): web discovery
 
-E5 is split. **E5a** (this) is web discovery. **E5b** is ingesting job-alert email; it needs the
-owner to choose mailbox access (Gmail API with a label, or forwarding) and is not built yet.
+E5 is split. **E5a** (this) is web discovery. **E5b** is forwarded job-alert email (section 26).
 
 - **A web search is a source** (`provider = "web"`), added on the Sources page with a name, a
   query the user writes, a scope and an interval of at least 6 hours. The query is stored
@@ -648,4 +647,40 @@ owner to choose mailbox access (Gmail API with a label, or forwarding) and is no
   web search tool) with a `CAREER_MODEL_PRICES` entry, `CAREER_WEB_SEARCH_CALL_USD`, and
   `CAREER_SEARCH_ENABLED=True`. A live smoke test is required before production use (spec 18):
   one search, then check the run counts, the usage row and the leads by hand.
+
+## 26. E5b as built (2026-11-29): forwarded job-alert email
+
+Owner decisions 2026-11-29: no mailbox access. Career mail uses only the owner's professional
+address, never the personal one, so the Gmail API option is out. Alerts are forwarded from
+the confirmed address through Mailgun inbound. mikeryan.ie had no MX records, so its MX now
+points at Mailgun. There is one route for every user: `match_recipient("jobs-.*@<domain>")`.
+
+- **Per-user private address** `jobs-<20 random chars>@CAREER_INBOUND_DOMAIN`, the board key of
+  the user's single `provider = "email"` source (Career → Sources). It shares the run
+  machinery, health and metrics. It isn't polled: a received message makes it due, and a run
+  takes whole messages up to 25 links (it stays due while more wait).
+- **Webhook** `POST /career/inbound/mailgun` is public, with no session or CSRF. It answers
+  bare codes: 200, 406 (refused, Mailgun doesn't retry) or 413 (over 10 MB). It is never a
+  redirect. A message is accepted only if all of these hold:
+  - Mailgun's HMAC-SHA256 signature of timestamp + token verifies with
+    `mailgun_webhook_signing_key`, and the timestamp is within 15 minutes;
+  - the recipient is an enabled user address;
+  - the sender or From is that user's confirmed email address;
+  - Mailgun's own SPF or DKIM verdict is Pass, so a forged From line isn't enough;
+  - it has at least one job link.
+
+  A refusal reason (codes only) is shown on the source. The Message-Id dedupes retries and
+  re-forwards (`career_inbound_messages`, migration `10d2c8c921eb`).
+- **Only job links are kept**, encrypted: no subject, body or headers. Tracking wrappers are
+  rewritten before anything fetches them (LinkedIn `/comm/jobs/view/<id>` becomes
+  `/jobs/view/<id>/`, Indeed `rc/clk?jk=` becomes `viewjob?jk=`). Unsubscribe, sign-in,
+  settings, privacy and mailto links are never kept, so nothing clicks them (spec 8.3).
+- **Checking** is `web_discovery.check_links`, shared with web discovery: a posting with a
+  usable description is imported, triaged, assessed and alerts. Anything else is a lead.
+  LinkedIn job pages mostly need a sign-in, so they usually end up as leads to import by hand.
+- **AC-28 mapping**: "only configured label consumed" is met because only mail sent to the
+  private address is seen. Duplicates come from the Message-Id. Multi-job alerts give one link
+  per job, at most 25 per message. There is no pagination or expired token, because nothing is
+  polled. Malformed MIME or HTML is refused or parsed as far as possible. No write access
+  exists at all.
 

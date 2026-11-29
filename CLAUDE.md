@@ -215,6 +215,11 @@ kind.
   annotations, and imports a page as a job only after fetching it and
   finding a posting; everything else is an unverified lead that never
   alerts.
+  Forwarded job-alert email (`functions/career/inbound_email.py`) arrives
+  at the public `POST /career/inbound/mailgun`; it must stay verified by
+  the Mailgun signature, the private recipient and the confirmed-sender
+  checks, keep only job links (never the body), and answer bare status
+  codes (406 to refuse), never a redirect.
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 

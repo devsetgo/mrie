@@ -276,85 +276,130 @@ async def ingest(
     user, source: CareerSearchSources, answer: SearchAnswer, counts, *, transport=None
 ) -> None:
     """Checks each cited page; imports postings, keeps the rest as leads."""
+    counts.fetched = len(answer.citations)
+    counts.extra["search_calls"] = answer.search_calls
+    await check_links(
+        user,
+        source,
+        answer.citations,
+        counts,
+        source_type="web_search",
+        source_label=f"Web search: {source.company_name}",
+        limit=MAX_LEADS_PER_RUN,
+        transport=transport,
+    )
+
+
+def _bump(counts, key: str) -> None:
+    counts.extra[key] = counts.extra.get(key, 0) + 1
+
+
+async def check_links(
+    user,
+    source: CareerSearchSources,
+    links: list[tuple[str, str]],
+    counts,
+    *,
+    source_type: str,
+    source_label: str,
+    limit: int,
+    transport=None,
+) -> None:
+    """
+    (url, title) pairs from a search or an alert email: each page is fetched
+    (per-hop checks) and imported only if it's a posting with a usable
+    description that passes triage; anything else is kept as a lead. A
+    dismissed or imported lead isn't fetched again. At most `limit` pages;
+    the rest count as deferred.
+    """
     # Late imports: source_service imports this module.
     from .policy_service import policy_store
-    from .source_service import _keywords, passes_triage
-    from .work_queue import enqueue_qualification
+    from .source_service import _keywords
 
     policy = await policy_store.active_version(user.user_id)
     keywords = _keywords(policy[1] if policy else None)
-    counts.fetched = len(answer.citations)
-    counts.extra["search_calls"] = answer.search_calls
     checked: set[str] = set()
-    for raw_url, title in answer.citations:
+    for raw_url, title in links:
         url = canonical_url(raw_url)
         if not url:
-            counts.extra["bad_links"] = counts.extra.get("bad_links", 0) + 1
+            _bump(counts, "bad_links")
             continue
         if url in checked:
             continue
-        if len(checked) >= MAX_LEADS_PER_RUN:
+        if len(checked) >= limit:
             counts.deferred += 1
             continue
         checked.add(url)
         if await _lead_state(user.user_id, url_hash(url)) in ("dismissed", "imported"):
-            counts.extra["leads_skipped"] = counts.extra.get("leads_skipped", 0) + 1
+            _bump(counts, "leads_skipped")
             continue
+        await _check_one(
+            user, source, url, title, counts, keywords,
+            source_type=source_type, source_label=source_label, transport=transport,
+        )  # fmt: skip
 
-        fetched = await fetch_html(url, transport=transport)
-        if fetched is None:
-            await save_lead(user.user_id, source.pkid, url, title, "fetch_failed")
-            counts.extra["leads"] = counts.extra.get("leads", 0) + 1
-            continue
-        item = ImportInput(
-            source_type="web_search",
-            source_label=f"Web search: {source.company_name}"[:100],
-            # From the page itself (apply_page fills them).
-            title=None,
-            company=None,
-            canonical_url=url,
-            provider_key=provider_identity(url),
-            search_source_id=source.pkid,
-        )
-        page = apply_page(item, fetched[1])
-        if page.posting is None and item.provider_key is None:
-            reason = "not_a_posting"
-        elif not item.description.is_adequate:
-            reason = "no_description"
-        else:
-            reason = None
-        if reason:
-            await save_lead(user.user_id, source.pkid, url, title, reason)
-            counts.extra["leads"] = counts.extra.get("leads", 0) + 1
-            continue
 
-        job = FeedJob(
-            external_id="",
-            title=item.title or "",
-            url=url,
-            location=item.location,
-            requisition_id=item.requisition_id,
-            posted_at=item.posted_at,
-            paragraphs=tuple(p.text for p in item.description.paragraphs),
-        )
-        if not passes_triage(job, keywords):
-            counts.skipped_triage += 1
-            continue
-        counts.matched += 1
-        outcome = await import_opportunity(user.user_id, item)
-        if outcome.created:
-            counts.new += 1
-        else:
-            counts.seen_again += 1
-        # A page that was fetched and parsed as a posting: a verified job,
-        # alerting like any other once assessed.
-        result, _ = await enqueue_qualification(
-            user.user_id, outcome.opportunity_id, alert=True
-        )
-        if result.value == "queued":
-            counts.queued += 1
-        # An earlier unverified lead for this page is now a real job.
-        await _mark_imported(user.user_id, url_hash(url), outcome.opportunity_id)
+async def _check_one(
+    user, source, url, title, counts, keywords, *, source_type, source_label,
+    transport,
+) -> None:  # fmt: skip
+    from .source_service import passes_triage
+    from .work_queue import enqueue_qualification
+
+    fetched = await fetch_html(url, transport=transport)
+    if fetched is None:
+        await save_lead(user.user_id, source.pkid, url, title, "fetch_failed")
+        _bump(counts, "leads")
+        return
+    item = ImportInput(
+        source_type=source_type,
+        source_label=source_label[:100],
+        # From the page itself (apply_page fills them).
+        title=None,
+        company=None,
+        canonical_url=url,
+        provider_key=provider_identity(url),
+        search_source_id=source.pkid,
+    )
+    page = apply_page(item, fetched[1])
+    if page.posting is None and item.provider_key is None:
+        reason = "not_a_posting"
+    elif not item.description.is_adequate:
+        reason = "no_description"
+    else:
+        reason = None
+    if reason:
+        await save_lead(user.user_id, source.pkid, url, title, reason)
+        _bump(counts, "leads")
+        return
+
+    job = FeedJob(
+        external_id="",
+        title=item.title or "",
+        url=url,
+        location=item.location,
+        requisition_id=item.requisition_id,
+        posted_at=item.posted_at,
+        paragraphs=tuple(p.text for p in item.description.paragraphs),
+    )
+    if not passes_triage(job, keywords):
+        counts.skipped_triage += 1
+        return
+    counts.matched += 1
+    outcome = await import_opportunity(user.user_id, item)
+    if outcome.created:
+        counts.new += 1
+    else:
+        counts.seen_again += 1
+    # A page that was fetched and parsed as a posting: a verified job,
+    # alerting like any other once assessed.
+    result, _ = await enqueue_qualification(
+        user.user_id, outcome.opportunity_id, alert=True
+    )
+    if result.value == "queued":
+        counts.queued += 1
+    # An earlier unverified lead for this page is now a real job.
+    await _mark_imported(user.user_id, url_hash(url), outcome.opportunity_id)
 
 
 async def _mark_imported(user_id: str, hashed: str, opportunity_id: str) -> None:

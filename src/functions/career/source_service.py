@@ -39,6 +39,7 @@ from sqlalchemy import Select, delete, or_, update
 from ...db_init import async_db
 from ...db_tables import (
     CareerAccounts,
+    CareerInboundMessages,
     CareerLeads,
     CareerOpportunities,
     CareerOpportunitySources,
@@ -46,8 +47,8 @@ from ...db_tables import (
     CareerSearchSources,
 )
 from ..encrypt import encrypt_text
-from . import web_discovery
-from .feed_fetch import fetch_feed
+from . import inbound_email, web_discovery
+from .feed_fetch import FeedResult, fetch_feed
 from .job_text import build_description
 from .job_urls import canonical_url
 from .opportunity_service import ImportInput, import_opportunity
@@ -280,6 +281,13 @@ async def delete_source(user_id: str, source_id: str) -> bool:
         ).scalar_one_or_none()
         if found is None:
             return False
+        # Forwarded messages waiting for it go with it.
+        await session.execute(
+            delete(CareerInboundMessages).where(
+                CareerInboundMessages.user_id == user_id,
+                CareerInboundMessages.source_id == source_id,
+            )
+        )
         # Its leads stay (the user may still import them), unlinked.
         await session.execute(
             update(CareerLeads)
@@ -627,6 +635,18 @@ async def run_source(
         )
         await session.commit()
 
+    if source.provider == inbound_email.PROVIDER:
+        result = FeedResult(ok=True)
+        try:
+            await inbound_email.process(user, source, counts, transport=transport)
+        except Exception:
+            logger.exception("career forwarded email processing failed partway")
+            counts.extra["ingest_error"] = True
+        return await _finish_run(
+            user, source, source_id, token, run_id, counts, result, _now(),
+            parsed_ok=True, complete=False,
+        )  # fmt: skip
+
     if source.provider == WEB:
         result, answer = await web_discovery.search(user, source)
         if result.ok:
@@ -688,7 +708,10 @@ async def _finish_run(
             "consecutive_failures": 0,
             "last_success_at": now,
             "backoff_until": None,
-            "next_due_at": now + timedelta(minutes=source.interval_minutes),
+            # Forwarded email with messages still waiting: due again now.
+            "next_due_at": now
+            if counts.extra.get("more_pending")
+            else now + timedelta(minutes=source.interval_minutes),
             # Caught up once a run took in everything that matched.
             "baseline_done": source.baseline_done or counts.deferred == 0,
         }
@@ -764,7 +787,7 @@ async def check_source(user_id: str, source_id: str, transport=None) -> dict:
                 Select(CareerSearchSources).where(_owned(user_id, source_id))
             )
         ).scalar_one_or_none()
-    if source is None or source.provider == WEB:
+    if source is None or source.provider in (WEB, inbound_email.PROVIDER):
         return {"found": False}  # a web search has no dry run: it costs money
     adapter = ADAPTERS[source.provider]
     result = await fetch_feed(

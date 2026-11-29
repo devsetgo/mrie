@@ -42,6 +42,7 @@ from ..functions.career import (
     application_service,
     email_service,
     export_service,
+    inbound_email,
     metrics_service,
     opportunity_service,
     policy_forms,
@@ -88,7 +89,7 @@ from ..functions.career.seed_import import MAX_IMPORT_CHARS, SeedImportError
 from ..functions.career.spend import REFUSAL_MESSAGES, Refusal
 from ..functions.career.versioned_store import DocumentState, VersionedStore
 from ..functions.csrf import issue_csrf_token, require_csrf
-from ..functions.module_access import ModuleUser, require_module
+from ..functions.module_access import ModuleUser, module_enabled, require_module
 from ..functions.resume_text import ResumeReadError
 from ..resources import templates
 from ..settings import settings
@@ -1392,6 +1393,12 @@ SOURCE_MESSAGES = {
         "Web search added. It runs on the next worker pass, or press Run now.",
     ),
     "bad_query": ("warning", "Write a search of up to 300 characters."),
+    "email_added": (
+        "success",
+        "Forwarding address created. Forward job-alert emails to it from your "
+        "confirmed address.",
+    ),
+    "inbound_off": ("warning", "Receiving email isn't set up on this site."),
 }
 
 
@@ -1505,6 +1512,15 @@ async def _sources_page(
             "form_html": form_html,
             "web_form_html": web_form_html,
             "scopes": web_discovery.SCOPES,
+            "inbound_on": inbound_email.configured(),
+            "inbound_domain": settings.career_inbound_domain,
+            "inbound_prefix": inbound_email.ADDRESS_PREFIX,
+            "reject_labels": {
+                f"inbound_{k}": v for k, v in inbound_email.REJECT_LABELS.items()
+            },
+            "confirmed_email": (
+                await email_service.get_status(career_user.user_id)
+            ).verified,
             "new_leads": await web_discovery.count_new_leads(career_user.user_id),
             "message": message,
             "csrf_token": issue_csrf_token(request),
@@ -1563,6 +1579,40 @@ async def sources_add_web(
     )
     msg = "web_added" if outcome == source_service.AddResult.ADDED else outcome.value
     return _see_other(f"{SOURCES_URL}?msg={msg}")
+
+
+@router.post("/sources/email", dependencies=CAREER_POST)
+async def sources_add_email(career_user: ModuleUser = Depends(require_career)):
+    if not inbound_email.configured():
+        return _see_other(f"{SOURCES_URL}?msg=inbound_off")
+    await inbound_email.create_source(career_user.user_id)
+    return _see_other(f"{SOURCES_URL}?msg=email_added")
+
+
+# Mailgun's route posts here. Public (Mailgun has no session), so it's
+# authenticated by the signature, the private address and the sender check
+# (inbound_email.receive). Answers are bare status codes, never redirects:
+# 200 accepted, 406 refused (Mailgun doesn't retry a 406), 413 too large.
+MAX_INBOUND_BYTES = 10 * 1024 * 1024
+
+
+@router.post("/inbound/mailgun", include_in_schema=False)
+async def inbound_mailgun(request: Request):
+    if not module_enabled("career"):
+        return Response(status_code=406)
+    length = request.headers.get("content-length")
+    if length is None or not length.isdigit() or int(length) > MAX_INBOUND_BYTES:
+        return Response(status_code=413)
+    try:
+        form = await request.form(max_files=20, max_fields=200)
+    except Exception:  # malformed multipart: nothing to retry
+        return Response(status_code=406)
+    received = await inbound_email.receive(form)
+    if not received.accepted:
+        # Reason codes only: no addresses or message content in the log.
+        logger.info(f"career inbound email refused: {received.reason}")
+        return Response(status_code=406)
+    return Response(status_code=200)
 
 
 LEADS_URL = "/career/leads"
