@@ -95,6 +95,7 @@ from ..resources import templates
 from ..settings import settings
 
 router = APIRouter()
+DOCUMENT_IMPORT_TEMPLATE = "document_import.html"
 require_career = require_module("career")
 # Every career POST: the module/access check first, then CSRF. In the other
 # order a POST without a token would get "403 invalid form" while the module
@@ -335,7 +336,7 @@ def _add_document_routes(kind: DocumentKind) -> None:
         form_html = await render_form_html_async(
             SeedImportForm, **import_options(request)
         )
-        return page(request, "document_import.html", form_html=form_html)
+        return page(request, DOCUMENT_IMPORT_TEMPLATE, form_html=form_html)
 
     async def import_submit(
         request: Request, career_user: ModuleUser = Depends(require_career)
@@ -344,7 +345,7 @@ def _add_document_routes(kind: DocumentKind) -> None:
         result = SeedImportForm.validate(await request.form(), **options)
         if not result.is_valid:
             form_html = await result.render_with_errors_async()
-            return page(request, "document_import.html", form_html=form_html)
+            return page(request, DOCUMENT_IMPORT_TEMPLATE, form_html=form_html)
 
         state = await kind.store.get_state(career_user.user_id)
         error = None
@@ -364,7 +365,7 @@ def _add_document_routes(kind: DocumentKind) -> None:
                 errors={"seed_text": error},
                 **options,
             )
-            return page(request, "document_import.html", form_html=form_html)
+            return page(request, DOCUMENT_IMPORT_TEMPLATE, form_html=form_html)
 
         await kind.store.save_draft(career_user.user_id, document)
         return _see_other(f"{kind.url}?msg=imported")
@@ -726,7 +727,7 @@ def _opportunity_page(request: Request, template: str, **context):
     )
 
 
-async def _list_context(request: Request, user_id: str, **params) -> dict:
+async def _list_context(user_id: str, **params) -> dict:
     filters = opportunity_service.ListFilters.parse(**params)
     return {
         "page": await opportunity_service.list_page(user_id, filters),
@@ -750,7 +751,7 @@ async def opportunities_list(
     # Filters are GET parameters with no free text (opaque IDs and fixed
     # values only): the access log records full URLs.
     context = await _list_context(
-        request, career_user.user_id,
+        career_user.user_id,
         view=view, mode=mode, min_fit=min_fit, company=company, page=page,
     )  # fmt: skip
     return _opportunity_page(request, "opportunities.html", **context)
@@ -768,7 +769,7 @@ async def opportunities_fragment(
 ):
     """The table and pager only, swapped in by htmx. Never linked to directly."""
     context = await _list_context(
-        request, career_user.user_id,
+        career_user.user_id,
         view=view, mode=mode, min_fit=min_fit, company=company, page=page,
     )  # fmt: skip
     return _opportunity_page(request, "_opportunity_rows.html", **context)

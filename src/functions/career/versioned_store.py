@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Generic, TypeVar
+from typing import Any
 
 from loguru import logger
 from pydantic import BaseModel
@@ -39,7 +39,6 @@ from ..encrypt import decrypt_text, encrypt_text
 from .documents import canonical_json, content_hash
 
 KEY_VERSION = 1
-Doc = TypeVar("Doc", bound=BaseModel)
 
 
 def _now() -> datetime:
@@ -56,7 +55,7 @@ def _decrypt_json(token: bytes | None) -> Any:
 
 
 @dataclass(frozen=True)
-class DocumentState(Generic[Doc]):
+class DocumentState[Doc: BaseModel]:
     """What a document page needs, decrypted."""
 
     wizard_state: dict | None
@@ -86,7 +85,7 @@ class ApproveOutcome(StrEnum):
     NO_DRAFT = "no_draft"
 
 
-class VersionedStore(Generic[Doc]):
+class VersionedStore[Doc: BaseModel]:
     def __init__(
         self,
         draft_table,

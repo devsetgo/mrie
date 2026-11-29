@@ -37,6 +37,7 @@ import hmac
 import re
 import secrets
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -620,16 +621,38 @@ async def _finish(ids: list[str], token_now: datetime, error: str | None) -> Non
         await session.commit()
 
 
+def _sort_due(rows, prefs, user, now: datetime) -> tuple[dict[str, list[str]], Counter]:
+    """
+    Expires stale rows and holds rows for quiet hours (in place), and returns
+    the rest as batches by event type, plus counts of what it did.
+    """
+    quiet = in_quiet_hours(
+        _local(now, user.timezone).hour, prefs.quiet_start_hour, prefs.quiet_end_hour
+    )
+    batches: dict[str, list[str]] = {}
+    done: Counter = Counter()
+    for row in rows:
+        if now - row.date_created > EXPIRES_AFTER.get(
+            row.event_type, EXPIRES_AFTER[ALERT]
+        ):
+            row.state, row.next_attempt_at = "expired", None
+            done["expired"] += 1
+        elif quiet and not (row.event_type == ALERT and prefs.alerts_break_quiet):
+            row.state = "pending"
+            row.next_attempt_at = quiet_ends_at(
+                now, user.timezone, prefs.quiet_end_hour
+            )
+            done["held_quiet"] += 1
+        else:
+            batches.setdefault(row.event_type, []).append(row.pkid)
+    return batches, done
+
+
 async def deliver_for_user(user, now: datetime) -> dict[str, int]:
     """
     Sends a user's due mail: one message for their pending alerts, one for
     a pending digest. Returns counts by outcome.
     """
-    done: dict[str, int] = {}
-
-    def count(key: str, n: int = 1) -> None:
-        done[key] = done.get(key, 0) + n
-
     async with async_db.get_db_session() as session:
         prefs = await _settings_row(session, user.user_id)
         due = (
@@ -644,30 +667,13 @@ async def deliver_for_user(user, now: datetime) -> dict[str, int]:
             .all()
         )
         if not due:
-            return done
+            return {}
         if prefs is None or prefs.address_verified_at is None:
             for row in due:
                 row.state, row.next_attempt_at = "cancelled", None
             await session.commit()
-            count("cancelled", len(due))
-            return done
-        local_hour = _local(now, user.timezone).hour
-        quiet = in_quiet_hours(local_hour, prefs.quiet_start_hour, prefs.quiet_end_hour)
-        batches: dict[str, list[str]] = {}
-        for row in due:
-            age = now - row.date_created
-            if age > EXPIRES_AFTER.get(row.event_type, EXPIRES_AFTER[ALERT]):
-                row.state, row.next_attempt_at = "expired", None
-                count("expired")
-                continue
-            if quiet and not (row.event_type == ALERT and prefs.alerts_break_quiet):
-                row.next_attempt_at = quiet_ends_at(
-                    now, user.timezone, prefs.quiet_end_hour
-                )
-                row.state = "pending"
-                count("held_quiet")
-                continue
-            batches.setdefault(row.event_type, []).append(row.pkid)
+            return {"cancelled": len(due)}
+        batches, done = _sort_due(due, prefs, user, now)
         # Claim what will be sent now, so a second sender can't take it.
         for ids in batches.values():
             await session.execute(
@@ -690,8 +696,8 @@ async def deliver_for_user(user, now: datetime) -> dict[str, int]:
             subject, body = _alert_message(len(ids), prefs.include_counts)
         error = await mailer.send(address, subject, body)
         await _finish(ids, now, error)
-        count("sent" if error is None else f"failed_{error}", len(ids))
-    return done
+        done["sent" if error is None else f"failed_{error}"] += len(ids)
+    return dict(done)
 
 
 @dataclass(frozen=True)

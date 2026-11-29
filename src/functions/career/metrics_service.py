@@ -115,14 +115,18 @@ class Spread:
     dropped: int = 0  # negative spans, left out as data errors
 
 
-def _percentile(sorted_values: list[float], fraction: float) -> float:
-    """Nearest-rank percentile; median is the mean of the middle two."""
+def _median(sorted_values: list[float]) -> float:
+    """The middle value, or the mean of the middle two."""
     n = len(sorted_values)
-    if fraction == 0.5:
-        mid = n // 2
-        if n % 2:
-            return sorted_values[mid]
-        return (sorted_values[mid - 1] + sorted_values[mid]) / 2
+    mid = n // 2
+    if n % 2:
+        return sorted_values[mid]
+    return (sorted_values[mid - 1] + sorted_values[mid]) / 2
+
+
+def _percentile(sorted_values: list[float], fraction: float) -> float:
+    """Nearest-rank percentile."""
+    n = len(sorted_values)
     rank = max(1, math.ceil(round(fraction * n, 9)))
     return sorted_values[min(rank, n) - 1]
 
@@ -144,7 +148,7 @@ def spread(pairs: list[tuple[datetime | None, datetime | None]]) -> Spread:
     values.sort()
     return Spread(
         len(values),
-        _percentile(values, 0.5),
+        _median(values),
         _percentile(values, 0.9),
         missing,
         dropped,

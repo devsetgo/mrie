@@ -22,6 +22,10 @@ from typing import Any, Protocol
 
 from .job_text import html_to_paragraphs
 
+# ValueError messages: a bad key is refused, a bad record is quarantined.
+INVALID_KEY = "invalid board key"
+MISSING_FIELDS = "missing id or title"
+
 
 @dataclass(frozen=True)
 class FeedJob:
@@ -82,7 +86,7 @@ class Greenhouse:
 
     def feed_url(self, key: str) -> str:
         if not self.valid_board_key(key):
-            raise ValueError("invalid board key")
+            raise ValueError(INVALID_KEY)
         return f"https://boards-api.greenhouse.io/v1/boards/{key}/jobs?content=true"
 
     def identity(self, key: str, job: FeedJob) -> str:
@@ -102,7 +106,7 @@ class Greenhouse:
                 job_id = raw["id"]
                 title = str(raw["title"]).strip()
                 if not title or not str(job_id).isdigit():
-                    raise ValueError("missing id or title")
+                    raise ValueError(MISSING_FIELDS)
                 location = raw.get("location") or {}
                 content = raw.get("content") or ""
                 # The feed HTML-escapes the description's HTML.
@@ -130,9 +134,8 @@ class Greenhouse:
                     )
                 )
             except KeyError, TypeError, ValueError:
-                feed.parse_errors += (
-                    1  # quarantine the record, keep the feed (spec 8.5)
-                )
+                # Quarantine the record, keep the feed (spec 8.5).
+                feed.parse_errors += 1
         return feed
 
 
@@ -167,7 +170,7 @@ class Lever:
 
     def feed_url(self, key: str) -> str:
         if not self.valid_board_key(key):
-            raise ValueError("invalid board key")
+            raise ValueError(INVALID_KEY)
         return f"https://{self.host}/v0/postings/{key}?mode=json"
 
     def identity(self, key: str, job: FeedJob) -> str:
@@ -184,7 +187,7 @@ class Lever:
             try:
                 job_id, title = str(raw["id"]), str(raw["text"]).strip()
                 if not job_id or not title:
-                    raise ValueError("missing id or title")
+                    raise ValueError(MISSING_FIELDS)
                 categories = raw.get("categories") or {}
                 parts = [raw.get("description") or ""]
                 for block in raw.get("lists") or []:
@@ -232,7 +235,7 @@ class Ashby:
 
     def feed_url(self, key: str) -> str:
         if not self.valid_board_key(key):
-            raise ValueError("invalid board key")
+            raise ValueError(INVALID_KEY)
         return f"https://api.ashbyhq.com/posting-api/job-board/{key}?includeCompensation=true"
 
     def identity(self, key: str, job: FeedJob) -> str:
@@ -247,7 +250,7 @@ class Ashby:
             try:
                 job_id, title = str(raw["id"]), str(raw["title"]).strip()
                 if not job_id or not title:
-                    raise ValueError("missing id or title")
+                    raise ValueError(MISSING_FIELDS)
                 if raw.get("isListed") is False:
                     continue  # unlisted on the employer's own board: not a public job
                 mode = _work_mode(raw.get("workplaceType"))

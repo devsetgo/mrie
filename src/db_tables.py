@@ -44,6 +44,8 @@ schema_base = base_schema.SchemaBaseSQLite
 
 CASCADE_ALL_DELETE = "all,delete"
 USERS_PKID_FK = "users.pkid"
+OPPORTUNITIES_PKID_FK = "career_opportunities.pkid"
+SEARCH_SOURCES_PKID_FK = "career_search_sources.pkid"
 
 
 class Users(schema_base, async_db.Base):
@@ -606,7 +608,7 @@ class CareerOpportunitySources(schema_base, async_db.Base):
 
     user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
     opportunity_id = Column(
-        String, ForeignKey("career_opportunities.pkid"), nullable=False, index=True
+        String, ForeignKey(OPPORTUNITIES_PKID_FK), nullable=False, index=True
     )
     source_type = Column(String(30), nullable=False)  # manual_paste, manual_url
     source_label = Column(String(100), nullable=False)  # what the user called it
@@ -618,7 +620,7 @@ class CareerOpportunitySources(schema_base, async_db.Base):
     # The job feed this identity came from (None for manual imports), and how
     # many complete runs of that feed in a row didn't list it (spec 9.3).
     search_source_id = Column(
-        String, ForeignKey("career_search_sources.pkid"), nullable=True, index=True
+        String, ForeignKey(SEARCH_SOURCES_PKID_FK), nullable=True, index=True
     )
     consecutive_misses = Column(Integer, nullable=False, default=0, server_default="0")
 
@@ -638,7 +640,7 @@ class CareerJobSnapshots(schema_base, async_db.Base):
 
     user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
     opportunity_id = Column(
-        String, ForeignKey("career_opportunities.pkid"), nullable=False, index=True
+        String, ForeignKey(OPPORTUNITIES_PKID_FK), nullable=False, index=True
     )
     source_id = Column(
         String, ForeignKey("career_opportunity_sources.pkid"), nullable=True
@@ -740,7 +742,7 @@ class CareerAssessments(schema_base, async_db.Base):
 
     user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
     opportunity_id = Column(
-        String, ForeignKey("career_opportunities.pkid"), nullable=False, index=True
+        String, ForeignKey(OPPORTUNITIES_PKID_FK), nullable=False, index=True
     )
     snapshot_id = Column(
         String, ForeignKey("career_job_snapshots.pkid"), nullable=False
@@ -783,7 +785,7 @@ class CareerEvents(schema_base, async_db.Base):
 
     user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
     opportunity_id = Column(
-        String, ForeignKey("career_opportunities.pkid"), nullable=True, index=True
+        String, ForeignKey(OPPORTUNITIES_PKID_FK), nullable=True, index=True
     )
     application_id = Column(String, nullable=True, index=True)
     event_type = Column(String(30), nullable=False)
@@ -812,7 +814,7 @@ class CareerNotificationOutbox(schema_base, async_db.Base):
 
     user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
     opportunity_id = Column(
-        String, ForeignKey("career_opportunities.pkid"), nullable=True, index=True
+        String, ForeignKey(OPPORTUNITIES_PKID_FK), nullable=True, index=True
     )
     event_type = Column(String(30), nullable=False)  # high_priority, ...
     channel = Column(String(20), nullable=False, default="in_app")
@@ -844,7 +846,7 @@ class CareerLeads(schema_base, async_db.Base):
 
     user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
     source_id = Column(
-        String, ForeignKey("career_search_sources.pkid"), nullable=True, index=True
+        String, ForeignKey(SEARCH_SOURCES_PKID_FK), nullable=True, index=True
     )
     url_hash = Column(String(64), nullable=False)  # sha256 of the canonical URL
     encrypted_url = Column(LargeBinary, nullable=False)
@@ -855,9 +857,7 @@ class CareerLeads(schema_base, async_db.Base):
     first_seen_at = Column(DateTime, nullable=False)
     last_seen_at = Column(DateTime, nullable=False)
     times_seen = Column(Integer, nullable=False, default=1)
-    opportunity_id = Column(
-        String, ForeignKey("career_opportunities.pkid"), nullable=True
-    )
+    opportunity_id = Column(String, ForeignKey(OPPORTUNITIES_PKID_FK), nullable=True)
     key_version = Column(Integer, nullable=False, default=1)
 
 
@@ -876,7 +876,7 @@ class CareerInboundMessages(schema_base, async_db.Base):
 
     user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
     source_id = Column(
-        String, ForeignKey("career_search_sources.pkid"), nullable=False, index=True
+        String, ForeignKey(SEARCH_SOURCES_PKID_FK), nullable=False, index=True
     )
     message_hash = Column(String(64), nullable=False)
     received_at = Column(DateTime, nullable=False)
@@ -938,7 +938,7 @@ class CareerApplications(schema_base, async_db.Base):
 
     user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
     opportunity_id = Column(
-        String, ForeignKey("career_opportunities.pkid"), nullable=False, index=True
+        String, ForeignKey(OPPORTUNITIES_PKID_FK), nullable=False, index=True
     )
     # 1 normally; a second application to the same job is a deliberate,
     # explained new attempt (spec 6.2).
@@ -1007,7 +1007,7 @@ class CareerSearchRuns(schema_base, async_db.Base):
 
     user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
     source_id = Column(
-        String, ForeignKey("career_search_sources.pkid"), nullable=False, index=True
+        String, ForeignKey(SEARCH_SOURCES_PKID_FK), nullable=False, index=True
     )
     trigger = Column(String(20), nullable=False)  # schedule, manual
     started_at = Column(DateTime, nullable=False, index=True)

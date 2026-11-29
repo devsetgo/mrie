@@ -55,7 +55,7 @@ class CheckedResume:
 
 def safe_filename(original: str | None, kind: str) -> str:
     """'C:\\\\Users\\\\x\\\\Jöb Résumé (v2).PDF' -> 'Job-Resume-v2.pdf'."""
-    name = re.split(r"[\\\\/]", original or "")[-1]
+    name = re.split(r"[\\/]", original or "")[-1]
     stem = name.rsplit(".", 1)[0] if "." in name else name
     ascii_stem = (
         unicodedata.normalize("NFKD", stem).encode("ascii", "ignore").decode("ascii")

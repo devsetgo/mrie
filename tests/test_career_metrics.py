@@ -209,7 +209,8 @@ def test_spread_empty():
 
 
 def test_percentile_helper():
-    assert metrics_service._percentile([1.0, 2.0, 3.0, 4.0], 0.5) == 2.5
+    assert metrics_service._median([1.0, 2.0, 3.0, 4.0]) == 2.5
+    assert metrics_service._median([1.0, 2.0, 3.0]) == 2.0
     assert metrics_service._percentile([1.0, 2.0, 3.0, 4.0], 0.9) == 4.0
     assert metrics_service._percentile([5.0], 0.9) == 5.0
 

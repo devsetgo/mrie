@@ -111,10 +111,10 @@ def _send_blocking(message: EmailMessage) -> None:
     if settings.career_smtp_security == "ssl":
         client = smtplib.SMTP_SSL(host, port, timeout=timeout, context=context)
     else:
+        # The only other mode: upgraded to TLS before anything is sent.
         client = smtplib.SMTP(host, port, timeout=timeout)
+        client.starttls(context=context)
     with client:
-        if settings.career_smtp_security == "starttls":
-            client.starttls(context=context)
         client.login(
             settings.career_smtp_username,
             settings.career_smtp_password.get_secret_value().strip(),
