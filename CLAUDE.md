@@ -210,6 +210,11 @@ kind.
   a job, employer or salary), only the worker sends alerts and digests,
   and the Mailgun API key / SMTP password are the Docker secrets
   `mailgun_api_key` / `career_smtp_password`.
+  Web discovery (`functions/career/web_discovery.py`) sends only the
+  user's own query text, takes leads only from the tool's url_citation
+  annotations, and imports a page as a job only after fetching it and
+  finding a posting; everything else is an unverified lead that never
+  alerts.
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 

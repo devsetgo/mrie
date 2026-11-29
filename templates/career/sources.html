@@ -9,21 +9,26 @@
 {% elif blocked == 'run_paused' %}
 <div class="alert alert-secondary">Search is paused for your account. Adding jobs by hand still works.</div>
 {% endif %}
-<p class="text-muted">Employers' public job boards, checked on a schedule. Only jobs whose title or description matches your search policy's role titles or responsibilities are added and assessed, up to 25 new ones a run. The first run of a board is a baseline: its jobs are assessed but don't raise alerts.</p>
+<p class="text-muted">Employers' public job boards, checked on a schedule, and web searches you write. Only jobs whose title or description matches your search policy's role titles or responsibilities are added and assessed, up to 25 new ones a run. The first run of a board is a baseline: its jobs are assessed but don't raise alerts.</p>
+{% if new_leads %}<div class="alert alert-info"><a href="/career/leads">{{ new_leads }} lead{{ '' if new_leads == 1 else 's' }} to review</a>: pages a web search found that couldn't be confirmed as job postings.</div>{% endif %}
 
 <div class="card mb-4">
   {% if sources %}
   <div class="table-responsive">
     <table class="table table-sm align-middle mb-0">
-      <thead><tr><th scope="col">Employer</th><th scope="col">Board</th><th scope="col">Status</th><th scope="col">Last run</th><th scope="col">Found last run</th><th scope="col"></th></tr></thead>
+      <thead><tr><th scope="col">Employer or search</th><th scope="col">Board or query</th><th scope="col">Status</th><th scope="col">Last run</th><th scope="col">Found last run</th><th scope="col"></th></tr></thead>
       <tbody>
         {% for s in sources %}
         <tr{% if not s.enabled %} class="text-muted"{% endif %}>
           <td>{{ s.company_name }}</td>
+          {% if s.provider == 'web' %}
+          <td>Web search: {{ s.query }}<br><span class="small">{{ scopes.get(s.search_scope, s.search_scope) }}, every {{ (s.interval_minutes / 60) | round(1) }} h</span></td>
+          {% else %}
           <td>{{ s.provider }}: <code>{{ s.board_key }}</code><br><span class="small">every {{ s.interval_minutes }} min</span></td>
+          {% endif %}
           <td>{{ status_labels.get(s.status, s.status) }}{% if not s.enabled %} (disabled){% endif %}</td>
           <td class="small">{{ s.last_run_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if s.last_run_at else 'never' }}</td>
-          <td class="small">{% if s.last_counts %}{{ s.last_counts.get('fetched', 0) }} jobs, {{ s.last_counts.get('matched', 0) }} matched, {{ s.last_counts.get('new', 0) }} new{% endif %}</td>
+          <td class="small">{% if s.last_counts %}{% if s.provider == 'web' %}{{ s.last_counts.get('fetched', 0) }} pages cited, {{ s.last_counts.get('new', 0) }} new jobs, {{ s.last_counts.get('leads', 0) }} leads{% else %}{{ s.last_counts.get('fetched', 0) }} jobs, {{ s.last_counts.get('matched', 0) }} matched, {{ s.last_counts.get('new', 0) }} new{% endif %}{% endif %}</td>
           <td>
             <div class="d-flex flex-wrap gap-1">
               {% macro act(name, label, style) %}
@@ -32,7 +37,7 @@
                 <button type="submit" class="btn btn-{{ style }} btn-sm">{{ label }}</button>
               </form>
               {% endmacro %}
-              {% if s.enabled %}{{ act('run', 'Run now', 'primary') }}{{ act('check', 'Check', 'outline-secondary') }}{{ act('disable', 'Disable', 'outline-secondary') }}{% else %}{{ act('enable', 'Enable', 'success') }}{% endif %}
+              {% if s.enabled %}{{ act('run', 'Run now', 'primary') }}{% if s.provider != 'web' %}{{ act('check', 'Check', 'outline-secondary') }}{% endif %}{{ act('disable', 'Disable', 'outline-secondary') }}{% else %}{{ act('enable', 'Enable', 'success') }}{% endif %}
               {{ act('delete', 'Remove', 'outline-danger') }}
             </div>
           </td>
@@ -46,9 +51,18 @@
   {% endif %}
 </div>
 
-<div class="card">
+<div class="card mb-4">
   <div class="card-header">Follow an employer's board</div>
   {# Library output: it escapes every value it renders. #}
   <div class="card-body">{{ form_html | safe }}</div>
+</div>
+
+<div class="card">
+  <div class="card-header">Add a web search</div>
+  <div class="card-body">
+    <p class="text-muted small">Runs OpenAI's web search (paid: it counts against the AI budget, and needs AI switched on). Every page it cites is checked: a real job posting is added like any other job, anything else waits in <a href="/career/leads">leads</a> for you to review and never raises an alert.</p>
+    {# Library output: it escapes every value it renders. #}
+    {{ web_form_html | safe }}
+  </div>
 </div>
 {% endblock %}

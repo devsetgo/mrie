@@ -218,6 +218,10 @@ class Settings(BaseSettings):
     # Per model call. Kept below the work-item lease (5 minutes) so a slow
     # call can't outlive the lease and race the worker that retakes it.
     career_model_timeout_seconds: int = Field(120, ge=10, le=240)
+    # Web discovery (E5a): OpenAI's web search tool bills a fee per search
+    # call on top of tokens. USD per call, from OpenAI's pricing page. Unset =
+    # web discovery is refused, like a model without a price.
+    career_web_search_call_usd: Optional[float] = Field(None, ge=0)
     # Career email (E7b): off by default. The worker sends alerts and the
     # daily digest over SMTP; the web app only sends the one-time code and a
     # test message the user asks for. The password is a Docker secret

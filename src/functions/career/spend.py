@@ -144,9 +144,19 @@ def _model_for(operation: Operation) -> str | None:
 
 
 async def reserve(
-    user: ModuleUser, operation: Operation, input_chars: int
+    user: ModuleUser,
+    operation: Operation,
+    input_chars: int,
+    *,
+    extra_input_tokens: int = 0,
+    extra_micros: int = 0,
 ) -> Reservation:
-    """Raises SpendRefused, or returns a reservation that must be settled or released."""
+    """
+    Raises SpendRefused, or returns a reservation that must be settled or
+    released. extra_input_tokens covers input the caller can't measure up
+    front (web search results); extra_micros covers per-call fees (web
+    search calls), so the caps see the worst case before the call.
+    """
     if not settings.career_ai_enabled:
         raise SpendRefused(Refusal.AI_DISABLED)
     model = _model_for(operation)
@@ -157,7 +167,12 @@ async def reserve(
         raise SpendRefused(Refusal.NO_PRICE)
 
     max_output = settings.career_max_output_tokens
-    amount = cost_micros(price, estimate_tokens(input_chars), max_output)
+    amount = (
+        cost_micros(
+            price, estimate_tokens(input_chars) + extra_input_tokens, max_output
+        )
+        + extra_micros
+    )
     now = _now()
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     month_start = day_start.replace(day=1)
@@ -298,10 +313,16 @@ async def _which_cap(
 
 
 async def settle(
-    reservation: Reservation, input_tokens: int, output_tokens: int
+    reservation: Reservation,
+    input_tokens: int,
+    output_tokens: int,
+    extra_micros: int = 0,
 ) -> int:
-    """Records what the call actually used. Returns its cost in micro-dollars."""
-    actual = cost_micros(reservation.price, input_tokens, output_tokens)
+    """
+    Records what the call actually used (tokens, plus any per-call fees in
+    extra_micros). Returns its cost in micro-dollars.
+    """
+    actual = cost_micros(reservation.price, input_tokens, output_tokens) + extra_micros
     async with async_db.get_db_session() as session:
         await session.execute(
             update(CareerUsageLedger)

@@ -413,7 +413,7 @@ async def compute(user_id: str, days: int = DEFAULT_WINDOW) -> Metrics:
         adapter = ADAPTERS.get(s.provider)
         source_rows.append(
             SourceMetrics(
-                label=f"{s.company_name} ({adapter.label if adapter else s.provider})",
+                label=f"{s.company_name} ({adapter.label if adapter else 'Web search'})",
                 provider=s.provider,
                 first_source=len(mine),
                 listed=len(listed_by.get(s.pkid, set()) & cohort_ids),

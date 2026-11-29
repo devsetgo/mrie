@@ -39,11 +39,14 @@ from sqlalchemy import Select, delete, or_, update
 from ...db_init import async_db
 from ...db_tables import (
     CareerAccounts,
+    CareerLeads,
     CareerOpportunities,
     CareerOpportunitySources,
     CareerSearchRuns,
     CareerSearchSources,
 )
+from ..encrypt import encrypt_text
+from . import web_discovery
 from .feed_fetch import fetch_feed
 from .job_text import build_description
 from .job_urls import canonical_url
@@ -70,7 +73,9 @@ STATUS_LABELS = {
     "rate_limited": "Rate limited, waiting",
     "invalid": "Board not found: check the key",
     "auth": "Board isn't public",
+    "waiting": "Waiting: AI is off, unpriced or over budget",
 }
+WEB = "web"  # provider value of a web search (web_discovery.py)
 
 
 def _now() -> datetime:
@@ -85,6 +90,42 @@ class AddResult(StrEnum):
     DUPLICATE = "duplicate"
     BAD_PROVIDER = "bad_provider"
     BAD_KEY = "bad_key"
+    BAD_QUERY = "bad_query"
+
+
+async def add_web_search(
+    user_id: str, name: str, query: str, scope: str, interval_minutes: int
+) -> tuple[AddResult, str | None]:
+    """A web search: the user's own query, never anything from the profile."""
+    query = " ".join((query or "").split())
+    if not query or len(query) > web_discovery.MAX_QUERY_CHARS:
+        return AddResult.BAD_QUERY, None
+    if scope not in web_discovery.SCOPES:
+        return AddResult.BAD_PROVIDER, None
+    pkid = str(uuid.uuid4())
+    async with async_db.get_db_session() as session:
+        session.add(
+            CareerSearchSources(
+                pkid=pkid,
+                user_id=user_id,
+                provider=WEB,
+                board_key=pkid[:8],
+                company_name=(name or "").strip()[:200] or "Web search",
+                encrypted_query=encrypt_text(query),
+                search_scope=scope,
+                enabled=True,
+                interval_minutes=max(
+                    web_discovery.MIN_INTERVAL_MINUTES, int(interval_minutes)
+                ),
+                next_due_at=_now(),
+                status="new",
+                consecutive_failures=0,
+                # No baseline: a search returns a handful of fresh results.
+                baseline_done=True,
+            )
+        )
+        await session.commit()
+    return AddResult.ADDED, pkid
 
 
 async def add_source(
@@ -145,6 +186,8 @@ class SourceRow:
     last_run_at: datetime | None
     last_success_at: datetime | None
     last_counts: dict
+    query: str | None = None  # web searches only
+    search_scope: str | None = None
 
 
 async def list_sources(user_id: str) -> list[SourceRow]:
@@ -187,6 +230,8 @@ async def list_sources(user_id: str) -> list[SourceRow]:
             s.last_run_at,
             s.last_success_at,
             counts[s.pkid],
+            web_discovery.query_of(s) if s.provider == WEB else None,
+            s.search_scope,
         )  # fmt: skip
         for s in sources
     ]
@@ -235,6 +280,12 @@ async def delete_source(user_id: str, source_id: str) -> bool:
         ).scalar_one_or_none()
         if found is None:
             return False
+        # Its leads stay (the user may still import them), unlinked.
+        await session.execute(
+            update(CareerLeads)
+            .where(CareerLeads.user_id == user_id, CareerLeads.source_id == source_id)
+            .values(source_id=None)
+        )
         # Unlink its jobs first (the link is a foreign key). With no feed
         # left to judge them, a job only this feed listed goes back to
         # unverified, rather than keeping a stale "listed" or "may have closed".
@@ -576,11 +627,28 @@ async def run_source(
         )
         await session.commit()
 
+    if source.provider == WEB:
+        result, answer = await web_discovery.search(user, source)
+        if result.ok:
+            try:
+                await web_discovery.ingest(
+                    user, source, answer, counts, transport=transport
+                )
+            except Exception:
+                logger.exception("career web discovery ingest failed partway")
+                counts.extra["ingest_error"] = True
+        now = _now()
+        return await _finish_run(
+            user, source, source_id, token, run_id, counts, result, now,
+            parsed_ok=result.ok, complete=False,
+        )  # fmt: skip
+
     adapter = ADAPTERS[source.provider]
     result = await fetch_feed(
         adapter.feed_url(source.board_key), adapter.allowed_hosts, transport=transport
     )
     now = _now()
+    complete = False
     if result.ok:
         feed = adapter.parse(result.data)
         try:
@@ -588,6 +656,27 @@ async def run_source(
         except Exception:
             logger.exception("career source ingest failed partway")
             counts.extra["ingest_error"] = True
+        complete = feed.complete and not counts.parse_errors
+        if complete:
+            seen = {adapter.identity(source.board_key, job) for job in feed.jobs}
+            await _track_misses(user.user_id, source, seen, now, counts)
+    return await _finish_run(
+        user, source, source_id, token, run_id, counts, result, now,
+        parsed_ok=result.ok, complete=complete,
+    )  # fmt: skip
+
+
+# Web discovery refused by the spend gate (AI off, no model or price, a cap
+# reached): not the source's fault, so it waits without counting a failure.
+SPEND_WAIT = timedelta(minutes=60)
+
+
+async def _finish_run(
+    user, source: CareerSearchSources, source_id: str, token: str, run_id: str,
+    counts: RunCounts, result, now: datetime, *, parsed_ok: bool, complete: bool,
+) -> tuple[RunOutcome, RunCounts]:  # fmt: skip
+    """Records the run's outcome and releases the lease (fenced on its token)."""
+    if parsed_ok:
         outcome = (
             RunOutcome.PARTIAL
             if counts.parse_errors or counts.extra.get("ingest_error")
@@ -603,15 +692,18 @@ async def run_source(
             # Caught up once a run took in everything that matched.
             "baseline_done": source.baseline_done or counts.deferred == 0,
         }
-        complete = feed.complete and not counts.parse_errors
         error = None
-        if complete:
-            seen = {adapter.identity(source.board_key, job) for job in feed.jobs}
-            await _track_misses(user.user_id, source, seen, now, counts)
     else:
         outcome, complete, error = RunOutcome.FAILED, False, result.error
         failures = source.consecutive_failures + 1
-        if result.error in ("not_found", "auth", "unsafe_host", "client"):
+        if (result.error or "").startswith("spend_"):
+            source_values = {
+                "status": "waiting",
+                "backoff_until": now + SPEND_WAIT,
+                "last_error_code": result.error,
+            }
+            failures = source.consecutive_failures
+        elif result.error in ("not_found", "auth", "unsafe_host", "client"):
             # Retrying won't fix a wrong key or a private board: stop and say so.
             source_values = {
                 "status": "auth" if result.error == "auth" else "invalid",
@@ -672,8 +764,8 @@ async def check_source(user_id: str, source_id: str, transport=None) -> dict:
                 Select(CareerSearchSources).where(_owned(user_id, source_id))
             )
         ).scalar_one_or_none()
-    if source is None:
-        return {"found": False}
+    if source is None or source.provider == WEB:
+        return {"found": False}  # a web search has no dry run: it costs money
     adapter = ADAPTERS[source.provider]
     result = await fetch_feed(
         adapter.feed_url(source.board_key), adapter.allowed_hosts, transport=transport

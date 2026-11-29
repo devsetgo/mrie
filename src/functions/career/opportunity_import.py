@@ -20,7 +20,12 @@ from typing import Any
 import httpx
 
 from ..page_fetch import fetch_html
-from .job_text import build_description, parse_job_page, text_to_paragraphs
+from .job_text import (
+    ParsedPage,
+    build_description,
+    parse_job_page,
+    text_to_paragraphs,
+)
 from .job_urls import canonical_url, provider_identity
 from .opportunity_service import FETCH_HINTS, ImportInput
 
@@ -80,8 +85,18 @@ async def prepare_import(
         item.problems.append(FETCH_FAILED)
         return item
 
+    apply_page(item, fetched[1])
+    return item
+
+
+def apply_page(item: ImportInput, html: str) -> ParsedPage:
+    """
+    Fills what the user didn't give from a fetched job page (its JSON-LD
+    first, its <title> last). Returns the parsed page, so a caller can tell
+    whether it was a job posting at all.
+    """
     item.fetch_status = "ok"
-    page = parse_job_page(fetched[1])
+    page = parse_job_page(html)
     item.description = build_description(page.paragraphs)
     if not item.description.is_adequate:
         item.problems.append(NO_DESCRIPTION_ON_PAGE)
@@ -99,4 +114,4 @@ async def prepare_import(
     # The page's <title> only as a last resort, and only to have something
     # to show; it's often "Title - Company | Careers".
     item.title = item.title or (page.title[:300] if page.title else None)
-    return item
+    return page

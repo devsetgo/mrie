@@ -38,6 +38,7 @@ from ...db_tables import (
     CareerEmailSettings,
     CareerEvents,
     CareerJobSnapshots,
+    CareerLeads,
     CareerNotificationOutbox,
     CareerOpportunities,
     CareerOpportunitySources,
@@ -72,6 +73,7 @@ EXPORTED_TABLES = {
     "ai_usage": CareerUsageLedger,
     "search_sources": CareerSearchSources,
     "search_runs": CareerSearchRuns,
+    "leads": CareerLeads,
 }
 NOT_EXPORTED = {
     CareerWorkItems,

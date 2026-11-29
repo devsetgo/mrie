@@ -49,6 +49,7 @@ from ..functions.career import (
     resume_service,
     review_service,
     source_service,
+    web_discovery,
     work_queue,
 )
 from ..functions.career.forms import form_options
@@ -1386,7 +1387,31 @@ SOURCE_MESSAGES = {
         "info",
         "The board has {jobs} jobs; {matched} match your policy's keywords.",
     ),
+    "web_added": (
+        "success",
+        "Web search added. It runs on the next worker pass, or press Run now.",
+    ),
+    "bad_query": ("warning", "Write a search of up to 300 characters."),
 }
+
+
+class WebSearchForm(FormModel):
+    name: str = Field(title="Name", min_length=1, max_length=200)
+    query: str = Field(
+        title="Search",
+        min_length=3,
+        max_length=web_discovery.MAX_QUERY_CHARS,
+        ui_help_text='Generic words only, e.g. "VP of engineering, platform '
+        'modernization, Boston or remote". This text is sent to the search '
+        "engine; nothing from your profile or résumé is.",
+    )
+    scope: Literal["job_boards", "web"] = Field(
+        "job_boards",
+        title="Where",
+        ui_help_text="Job boards give pages that can be checked automatically; "
+        "other pages become leads for you to review.",
+    )
+    interval_hours: int = Field(6, title="Run every (hours)", ge=6, le=168)
 
 
 class SourceForm(FormModel):
@@ -1452,9 +1477,24 @@ async def sources_page(
             message[0],
             message[1].format(jobs=jobs or 0, matched=matched or 0, error=safe_error),
         )
-    form_html = await render_form_html_async(
-        SourceForm, **form_options(request, SOURCES_URL)
-    )
+    return await _sources_page(request, career_user, message)
+
+
+async def _sources_page(
+    request: Request,
+    career_user: ModuleUser,
+    message=None,
+    form_html: str | None = None,
+    web_form_html: str | None = None,
+):
+    if form_html is None:
+        form_html = await render_form_html_async(
+            SourceForm, **form_options(request, SOURCES_URL)
+        )
+    if web_form_html is None:
+        web_form_html = await render_form_html_async(
+            WebSearchForm, **form_options(request, f"{SOURCES_URL}/web")
+        )
     return templates.TemplateResponse(
         request=request,
         name="career/sources.html",
@@ -1463,6 +1503,9 @@ async def sources_page(
             "status_labels": source_service.STATUS_LABELS,
             "blocked": await _search_blocked(career_user),
             "form_html": form_html,
+            "web_form_html": web_form_html,
+            "scopes": web_discovery.SCOPES,
+            "new_leads": await web_discovery.count_new_leads(career_user.user_id),
             "message": message,
             "csrf_token": issue_csrf_token(request),
         },
@@ -1476,17 +1519,8 @@ async def sources_add(
     options = form_options(request, SOURCES_URL)
     result = SourceForm.validate(await request.form(), **options)
     if not result.is_valid:
-        return templates.TemplateResponse(
-            request=request,
-            name="career/sources.html",
-            context={
-                "sources": await source_service.list_sources(career_user.user_id),
-                "status_labels": source_service.STATUS_LABELS,
-                "blocked": await _search_blocked(career_user),
-                "form_html": await result.render_with_errors_async(),
-                "message": None,
-                "csrf_token": issue_csrf_token(request),
-            },
+        return await _sources_page(
+            request, career_user, form_html=await result.render_with_errors_async()
         )
     data = result.data
     outcome, _ = await source_service.add_source(
@@ -1506,6 +1540,82 @@ async def _run_in_background(user: ModuleUser, source_id: str) -> None:
         await work_queue.run_due_items(user, limit=5)
     except Exception:
         logger.exception("career source manual run failed")
+
+
+@router.post("/sources/web", response_class=HTMLResponse, dependencies=CAREER_POST)
+async def sources_add_web(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    result = WebSearchForm.validate(
+        await request.form(), **form_options(request, f"{SOURCES_URL}/web")
+    )
+    if not result.is_valid:
+        return await _sources_page(
+            request, career_user, web_form_html=await result.render_with_errors_async()
+        )
+    data = result.data
+    outcome, _ = await source_service.add_web_search(
+        career_user.user_id,
+        data["name"],
+        data["query"],
+        data["scope"],
+        data["interval_hours"] * 60,
+    )
+    msg = "web_added" if outcome == source_service.AddResult.ADDED else outcome.value
+    return _see_other(f"{SOURCES_URL}?msg={msg}")
+
+
+LEADS_URL = "/career/leads"
+LEAD_MESSAGES = {
+    "dismissed": ("info", "Dismissed. That page won't be suggested again."),
+}
+
+
+@router.get("/leads", response_class=HTMLResponse)
+async def leads_page(
+    request: Request,
+    msg: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    return templates.TemplateResponse(
+        request=request,
+        name="career/leads.html",
+        context={
+            "leads": await web_discovery.list_leads(career_user.user_id),
+            "reasons": web_discovery.LEAD_REASONS,
+            "message": LEAD_MESSAGES.get(msg or ""),
+            "csrf_token": issue_csrf_token(request),
+        },
+    )
+
+
+@router.post("/leads/{lead_id}/{action}", dependencies=CAREER_POST)
+async def lead_action(
+    lead_id: str,
+    action: str,
+    background: BackgroundTasks,
+    career_user: ModuleUser = Depends(require_career),
+):
+    uid = career_user.user_id
+    if action == "dismiss":
+        if not await web_discovery.set_lead_state(uid, lead_id, "dismissed"):
+            raise HTTPException(status_code=404)
+        return _see_other(f"{LEADS_URL}?msg=dismissed")
+    if action == "import":
+        url = await web_discovery.lead_url(uid, lead_id)
+        if url is None:
+            raise HTTPException(status_code=404)
+        # The same path as pasting the URL by hand: the page is fetched again
+        # (with the per-hop checks) and an unreadable one is "incomplete".
+        item = await prepare_import({"url": url, "source_label": "Web search lead"})
+        outcome = await opportunity_service.import_opportunity(uid, item)
+        await web_discovery.set_lead_state(
+            uid, lead_id, "imported", outcome.opportunity_id
+        )
+        await _queue_assessment(career_user, outcome.opportunity_id, background)
+        msg = "added" if outcome.created else "existing"
+        return _see_other(f"{OPPORTUNITIES_URL}/{outcome.opportunity_id}?msg={msg}")
+    raise HTTPException(status_code=404)
 
 
 @router.post("/sources/{source_id}/{action}", dependencies=CAREER_POST)

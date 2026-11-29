@@ -828,6 +828,39 @@ class CareerNotificationOutbox(schema_base, async_db.Base):
     last_error_code = Column(String(30), nullable=True)
 
 
+class CareerLeads(schema_base, async_db.Base):
+    """
+    A page a web search cited that couldn't be confirmed as a job posting
+    (spec 8.4, AC-30): unverified until the user imports it, so it can never
+    raise an alert. One row per canonical URL per user; seeing it again only
+    updates last_seen_at and times_seen.
+    """
+
+    __tablename__ = "career_leads"
+    __table_args__ = (
+        UniqueConstraint("user_id", "url_hash", name="uq_career_leads_url"),
+        {"comment": "Unverified job leads from web searches"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    source_id = Column(
+        String, ForeignKey("career_search_sources.pkid"), nullable=True, index=True
+    )
+    url_hash = Column(String(64), nullable=False)  # sha256 of the canonical URL
+    encrypted_url = Column(LargeBinary, nullable=False)
+    encrypted_title = Column(LargeBinary, nullable=True)  # the citation's title
+    # Why it isn't verified: fetch_failed, not_a_posting, no_description.
+    reason = Column(String(30), nullable=False)
+    state = Column(String(20), nullable=False, default="new", index=True)
+    first_seen_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, nullable=False)
+    times_seen = Column(Integer, nullable=False, default=1)
+    opportunity_id = Column(
+        String, ForeignKey("career_opportunities.pkid"), nullable=True
+    )
+    key_version = Column(Integer, nullable=False, default=1)
+
+
 class CareerEmailSettings(schema_base, async_db.Base):
     """
     Where and when a user's career alerts are emailed (spec 13.1, E7b).
@@ -912,9 +945,16 @@ class CareerSearchSources(schema_base, async_db.Base):
     )
 
     user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
-    provider = Column(String(30), nullable=False)  # greenhouse
+    # greenhouse, lever, lever_eu, ashby, or web (a web search, E5a)
+    provider = Column(String(30), nullable=False)
+    # A feed's board key; for a web search, a random id (the query is below).
     board_key = Column(String(100), nullable=False)
+    # A feed's employer; for a web search, the name the user gave it.
     company_name = Column(String(200), nullable=False)
+    # Web search only: the query text (encrypted: it describes the search)
+    # and where to search, "job_boards" (an ATS allowlist) or "web".
+    encrypted_query = Column(LargeBinary, nullable=True)
+    search_scope = Column(String(20), nullable=True)
     enabled = Column(Boolean, nullable=False, default=True)
     interval_minutes = Column(Integer, nullable=False, default=60)
     next_due_at = Column(DateTime, nullable=False, index=True)

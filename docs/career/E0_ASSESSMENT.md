@@ -612,3 +612,40 @@ is still to be chosen.
 - **Owner setup**: Mailgun, sending from `no-reply@` on a verified domain. See
   `deploy/README.md` "Email alerts".
 
+## 25. E5a as built (2026-11-29): web discovery
+
+E5 is split. **E5a** (this) is web discovery. **E5b** is ingesting job-alert email; it needs the
+owner to choose mailbox access (Gmail API with a label, or forwarding) and is not built yet.
+
+- **A web search is a source** (`provider = "web"`), added on the Sources page with a name, a
+  query the user writes, a scope and an interval of at least 6 hours. The query is stored
+  encrypted (`encrypted_query`) and shown on the page. It is the only text sent to the search
+  engine: nothing from the profile, policy or résumé (spec 8.1). It shares the feed machinery:
+  lease, run record, backoff, Run now, metrics. There is no "Check": a check would cost money.
+  Migration `ab3cd346432b`.
+- **One Responses call per run** (`web_discovery.call_search`): OpenAI's `web_search` tool with
+  `search_context_size: low`, at most 3 searches (`max_tool_calls`), `store=False`. The scope
+  "job boards" restricts the tool to an allowlist of public ATS hosts (Greenhouse, Lever, Ashby,
+  Workday, SmartRecruiters, ...); "web" searches everything.
+- **Cost**: `spend.reserve` gained `extra_input_tokens` (search results can't be counted up
+  front: 20k tokens per search reserved) and `extra_micros` (the per-search fee,
+  `CAREER_WEB_SEARCH_CALL_USD`). `settle` charges the actual tokens plus the fee for each
+  `web_search_call` in the answer. With no fee price, or AI off, or a cap reached, the run
+  is refused before any call. The source shows "Waiting" and retries in an hour without
+  counting a failure.
+- **Leads only from citations** (AC-30): `read_response` takes `url_citation` annotations
+  only. A URL that appears only in the model's text is ignored, so it can't invent a link. At
+  most 10 cited pages are checked a run; the rest count as deferred.
+- **Verification**: each page is fetched with `page_fetch.fetch_html`, with every redirect
+  hop checked. It is a verified job only if it is a posting (JSON-LD JobPosting, or a known
+  job board's posting URL) with a usable description. It then gets the same import, dedup,
+  triage and assessment as a feed job, and alerts like one. Anything else becomes a
+  `career_leads` row (fetch failed, not a posting, no description). A lead isn't a job and
+  never alerts. It is listed on Career → Leads, where Import runs the normal manual URL import
+  and Dismiss stops it being suggested again (AC-40). A lead that later verifies is marked
+  imported. Leads are exported; removing the search keeps its leads, unlinked.
+- **Owner setup**: `CAREER_AI_ENABLED=True`, `CAREER_DISCOVERY_MODEL` (a model that supports the
+  web search tool) with a `CAREER_MODEL_PRICES` entry, `CAREER_WEB_SEARCH_CALL_USD`, and
+  `CAREER_SEARCH_ENABLED=True`. A live smoke test is required before production use (spec 18):
+  one search, then check the run counts, the usage row and the leads by hand.
+
