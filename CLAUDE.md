@@ -279,6 +279,14 @@ both live in `src/functions/sanitize.py` and fail closed to escaping if
 the package is missing. Anything that acts (re-analysis, AI fix, logout)
 is a `POST` with a `303` redirect, never a `GET`: a cross-site top-level
 `GET` carries `SameSite=Lax` cookies.
+Every `POST` needs the session's CSRF token (`functions/csrf.py`): a form
+includes `{{ csrf_field() }}` (career forms use pydantic-schemaforms or the
+`csrf_token` context value), and `fetch()`/htmx send the `X-CSRF-Token`
+header from `<meta name="csrf-token">` (`base_app.html`; `<body hx-headers>`
+covers htmx). Routes depend on `require_csrf` after the login check
+(`LOGGED_IN_POST` in notes/web_links/about). `tests/test_csrf_forms.py`
+fails for any POST form in a template without the token. Only
+`/csp-report` and the Mailgun webhook (signature-checked) are exempt.
 
 ### Content-Security-Policy
 `src/functions/security_headers.py` sends a CSP with a per-request nonce

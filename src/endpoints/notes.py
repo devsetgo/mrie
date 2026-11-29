@@ -77,6 +77,7 @@ from sqlalchemy import (
 
 from ..db_tables import Notes, compute_note_derived_fields
 from ..functions import ai, date_functions, note_import, notes_metrics
+from ..functions.csrf import require_csrf
 from ..functions.csv_upload import read_csv_upload
 from ..functions.db_guards import is_db_error
 from ..functions.db_guards import safe_list as _safe_list
@@ -89,6 +90,9 @@ from ..resources import db_ops, templates
 from ..settings import settings
 
 router = APIRouter()
+# Every POST: logged in first (a logged-out user gets the login redirect,
+# not a 403), then the form's CSRF token.
+LOGGED_IN_POST = [Depends(check_login), Depends(require_csrf)]
 
 NOTES_URL = "/notes"
 USERS_LOGIN_URL = "/users/login"
@@ -261,7 +265,7 @@ async def ai_update_note(
 # POST, not GET: it clears the flag and queues a paid OpenAI call, and a GET
 # can be triggered by any page the admin visits (a cross-site top-level
 # navigation carries SameSite=Lax cookies; a cross-site POST does not).
-@router.post("/ai-fix/{note_id}")
+@router.post("/ai-fix/{note_id}", dependencies=LOGGED_IN_POST)
 async def ai_fix_processing(
     background_tasks: BackgroundTasks,
     request: Request,
@@ -316,7 +320,7 @@ async def bulk_note_form(
     )
 
 
-@router.post("/bulk")
+@router.post("/bulk", dependencies=LOGGED_IN_POST)
 async def bulk_note(
     background_tasks: BackgroundTasks,
     request: Request,
@@ -413,7 +417,7 @@ def _collect_note_field_updates(form, old_data: dict, fields: list[str]) -> dict
     return updated_data
 
 
-@router.post("/edit/{note_id}")
+@router.post("/edit/{note_id}", dependencies=LOGGED_IN_POST)
 async def update_note(
     background_tasks: BackgroundTasks,
     request: Request,
@@ -522,7 +526,7 @@ async def delete_note_form(
     )
 
 
-@router.post("/delete/{note_id}")
+@router.post("/delete/{note_id}", dependencies=LOGGED_IN_POST)
 async def delete_note(
     background_tasks: BackgroundTasks,
     request: Request,
@@ -595,7 +599,7 @@ async def new_note_form(
     )
 
 
-@router.post("/new")
+@router.post("/new", dependencies=LOGGED_IN_POST)
 async def create_note(
     background_tasks: BackgroundTasks,
     request: Request,

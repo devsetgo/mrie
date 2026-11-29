@@ -5,6 +5,7 @@ from dsg_lib.async_database_functions import database_operations
 from fastapi.templating import Jinja2Templates
 from jinja2 import pass_context
 from loguru import logger
+from markupsafe import Markup, escape
 from sqlalchemy import Select, text
 from sqlalchemy.exc import IntegrityError
 
@@ -73,6 +74,29 @@ def nav_has_module(context, module: str) -> bool:
 
 
 templates.env.globals["nav_has_module"] = nav_has_module
+
+
+@pass_context
+def csrf_value(context) -> str:
+    """The session's CSRF token, for the <meta name="csrf-token"> tag."""
+    request = context.get("request")
+    if request is None:
+        return ""
+    # Imported here, like nav_has_module, to keep this module's imports light.
+    from .functions.csrf import issue_csrf_token
+
+    return issue_csrf_token(request)
+
+
+@pass_context
+def csrf_field(context) -> Markup:
+    """A form's hidden csrf_token input. Every POST form must include it."""
+    token = csrf_value(context)
+    return Markup(f'<input type="hidden" name="csrf_token" value="{escape(token)}">')
+
+
+templates.env.globals["csrf_value"] = csrf_value
+templates.env.globals["csrf_field"] = csrf_field
 
 
 def safe_href(url) -> str:

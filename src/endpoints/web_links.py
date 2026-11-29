@@ -50,6 +50,7 @@ from sqlalchemy import Select, asc, delete, func, insert, or_, update
 
 from ..db_tables import WEBLINK_PROCESSING, Categories, WebLinks
 from ..functions import date_functions, link_analysis, link_import, link_preview
+from ..functions.csrf import require_csrf
 from ..functions.csv_upload import read_csv_upload
 from ..functions.db_guards import is_db_error
 from ..functions.db_guards import safe_list as _safe_list
@@ -61,6 +62,9 @@ from ..functions.youtube_helper import extract_youtube_video_id, is_youtube_url
 from ..resources import db_ops, templates
 
 router = APIRouter()
+# Every POST: logged in first (a logged-out user gets the login redirect,
+# not a 403), then the form's CSRF token.
+LOGGED_IN_POST = [Depends(check_login), Depends(require_csrf)]
 
 ERROR_404_URL = "/error/404"
 ERROR_418_URL = "/error/418"
@@ -94,7 +98,7 @@ async def bulk_weblink_form(
     )
 
 
-@router.post("/bulk")
+@router.post("/bulk", dependencies=LOGGED_IN_POST)
 async def bulk_weblink(
     background_tasks: BackgroundTasks,
     request: Request,
@@ -261,6 +265,7 @@ async def new_link(request: Request, user_info: dict = Depends(check_login)):
 @router.post(
     "/new",
     responses={400: {"description": "The URL is not an absolute http(s) URL"}},
+    dependencies=LOGGED_IN_POST,
 )
 async def create_link(
     background_tasks: BackgroundTasks,
@@ -385,7 +390,7 @@ async def view_weblink(
 
 # POST for the same reason as /notes/ai-fix: it queues page fetches and a
 # paid OpenAI call, so a cross-site link must not be able to trigger it.
-@router.post("/update/{pkid}")
+@router.post("/update/{pkid}", dependencies=LOGGED_IN_POST)
 async def edit_weblink(
     background_tasks: BackgroundTasks,
     pkid: str,
@@ -453,6 +458,7 @@ async def get_update_comment(
     responses={
         400: {"description": "A required field is missing or the URL is not http(s)"}
     },
+    dependencies=LOGGED_IN_POST,
 )
 async def update_comment(
     background_tasks: BackgroundTasks,
@@ -548,7 +554,7 @@ async def delete_weblink_form(
     )
 
 
-@router.post("/delete/{pkid}")
+@router.post("/delete/{pkid}", dependencies=LOGGED_IN_POST)
 async def delete_weblink(
     request: Request,
     pkid: str = Path(...),

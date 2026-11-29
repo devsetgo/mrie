@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+import re
 
 # Hard safety guard - must run before src.main (and everything it transitively
 # imports, including src.settings/src.db_init) is ever imported. Settings are
@@ -68,10 +69,30 @@ def client():
 
 
 @pytest.fixture
-def logged_in_client(client):
+def logged_in_client(client, request):
     """A `client` already authenticated as the single admin user via the
     dev-login bypass (forced on above), so tests for login-gated routes don't
     each need to run the full WebAuthn ceremony."""
     response = client.get("/users/dev-login", follow_redirects=False)
     assert response.status_code == 303
+    # The career tests read each form's hidden token themselves and test
+    # missing or foreign tokens on purpose, so they get no default header.
+    if not request.module.__name__.rpartition(".")[2].startswith("test_career"):
+        attach_csrf_header(client)
     return client
+
+
+_CSRF_META = re.compile(r'<meta name="csrf-token" content="([^"]+)">')
+
+
+def attach_csrf_header(client, page: str = "/users/login") -> str:
+    """
+    Sends the session's CSRF token on every later request from this client,
+    as the X-CSRF-Token header (what webauthn.js and htmx do), so tests of
+    POST routes don't each have to read the hidden field. Tests that check
+    the token itself (tests/test_csrf_forms.py) use a client without it.
+    """
+    match = _CSRF_META.search(client.get(page).text)
+    assert match, "no csrf-token meta tag on " + page
+    client.headers["X-CSRF-Token"] = match.group(1)
+    return match.group(1)

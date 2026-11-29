@@ -4,6 +4,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  {# Read by fetch() calls (webauthn.js, About editor) as the X-CSRF-Token header. #}
+  <meta name="csrf-token" content="{{ csrf_value() }}">
   <title>mikeryan.ie {% block page_title %}{% endblock %}</title>
   {# Applied before any CSS loads, so there is no flash of the wrong theme
        on first paint. Reads the same key admin.js writes to on toggle. #}
@@ -41,7 +43,7 @@
   {% block page_stylesheet %}{% endblock %}
 </head>
 
-<body>
+<body hx-headers='{"X-CSRF-Token": "{{ csrf_value() }}"}'>
   {% if dev_fake_login_allowed %}
   <div class="bg-warning text-dark text-center py-1 small fw-bold">
     <i class="fa-solid fa-triangle-exclamation"></i> DEV FAKE LOGIN IS ENABLED — real passkey login can be bypassed. Never leave this on outside local dev.
@@ -76,7 +78,7 @@
             <li><hr class="dropdown-divider"></li>
             {% endif %}
             <li>
-              <form method="post" action="/users/logout">
+              <form method="post" action="/users/logout">{{ csrf_field() }}
                 <button type="submit" class="dropdown-item"><i class="fa-solid fa-right-from-bracket fa-fw me-2"></i>Logout</button>
               </form>
             </li>
