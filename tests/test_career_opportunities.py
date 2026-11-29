@@ -166,13 +166,17 @@ def test_paste_creates_complete_opportunity(logged_in_client, career_on):
 def test_validation_messages(logged_in_client, career_on):
     client = logged_in_client
     r = _post(client)
-    assert r.status_code == 200 and "Give a posting URL" in r.text
+    assert r.status_code == 200
+    assert "Give a posting URL" in r.text
     r = _post(client, description=LONG, company="Example Co (fictional)")
-    assert r.status_code == 200 and "job title is needed" in r.text
+    assert r.status_code == 200
+    assert "job title is needed" in r.text
     r = _post(client, description=LONG, title="Director of Widgets")
-    assert r.status_code == 200 and "employer is needed" in r.text
+    assert r.status_code == 200
+    assert "employer is needed" in r.text
     r = _post(client, url="javascript:alert(1)")
-    assert r.status_code == 200 and "full http(s)" in r.text
+    assert r.status_code == 200
+    assert "full http(s)" in r.text
     assert _rows(client, CareerOpportunities, _admin_id(client)) == []
 
 
@@ -226,7 +230,8 @@ def test_manual_posted_date(logged_in_client, career_on):
     assert row.posted_at == datetime(2026, 11, 20)
     assert row.posted_date_source == "manual"
     page = client.get(f"/career/opportunities/{opp_id}").text
-    assert "2026-11-20" in page and "(from you)" in page
+    assert "2026-11-20" in page
+    assert "(from you)" in page
 
 
 # --- URL import ----------------------------------------------------------------
@@ -270,7 +275,8 @@ def test_sign_in_wall_is_incomplete(logged_in_client, career_on, web):
     opp_id = _opp_id(_post(client, url="https://example.com/jobs/wall"))
     assert _opp(client, opp_id).completeness == "incomplete"
     page = client.get(f"/career/opportunities/{opp_id}").text
-    assert "Incomplete" in page and "sign-in" in page
+    assert "Incomplete" in page
+    assert "sign-in" in page
 
 
 def test_fetch_error_status_is_incomplete(logged_in_client, career_on, web):

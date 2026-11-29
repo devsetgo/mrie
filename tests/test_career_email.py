@@ -347,7 +347,8 @@ def test_valid_address_sends_code_and_stores_only_hash(client_, mail):
         if column.name == "encrypted_address":
             continue
         assert code not in str(value), column.name
-    assert row.code_hash and row.code_hash != code
+    assert row.code_hash
+    assert row.code_hash != code
     page = client_.get(PAGE).text
     assert ADDR in page
     assert "not confirmed" in page
@@ -393,7 +394,8 @@ def test_send_failure_shows_connect_label(client_, mail):
     mail.error = mailer.CONNECT
     response = _post(client_, f"{PAGE}/address", address=ADDR)
     location = _msg(response)
-    assert "msg=send_failed" in location and "error=connect" in location
+    assert "msg=send_failed" in location
+    assert "error=connect" in location
     page = client_.get(location).text
     assert "reach the mail server" in page
 
@@ -758,7 +760,8 @@ def test_quiet_hours_hold_digest_even_when_alerts_break_quiet(verified, mail):
     assert mail.sent == []
     rows = _outbox(verified)
     assert len(rows) == 1
-    assert rows[0].state == "pending" and rows[0].next_attempt_at > _utcnow()
+    assert rows[0].state == "pending"
+    assert rows[0].next_attempt_at > _utcnow()
 
 
 def test_verifying_sets_last_digest_on_today(client_, mail):

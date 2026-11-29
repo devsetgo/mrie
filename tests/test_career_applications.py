@@ -176,7 +176,8 @@ def test_new_page_offers_approved_resumes_only(client):
     selected = re.search(
         r'<option[^>]*value="([^"]*)"[^>]*selected', block
     ) or re.search(r'<option[^>]*selected[^>]*value="([^"]*)"', block)
-    assert selected and selected.group(1) == default
+    assert selected
+    assert selected.group(1) == default
 
 
 def test_new_page_404_without_unknown_or_foreign_opportunity(client):

@@ -551,13 +551,16 @@ def test_baseline_lasts_until_a_run_defers_nothing(env, board, monkeypatch):
         return items, _source(env)
 
     items, row = run_and_new_items()  # 2 new, 3 deferred
-    assert len(items) == 2 and row.baseline_done is False
+    assert len(items) == 2
+    assert row.baseline_done is False
     assert [i.payload_json["alert"] for i in items] == [False, False]
     items, row = run_and_new_items()  # 2 new, 1 deferred
-    assert len(items) == 2 and row.baseline_done is False
+    assert len(items) == 2
+    assert row.baseline_done is False
     assert [i.payload_json["alert"] for i in items] == [False, False]
     items, row = run_and_new_items()  # 1 new, 0 deferred: still baseline
-    assert len(items) == 1 and row.baseline_done is True
+    assert len(items) == 1
+    assert row.baseline_done is True
     assert items[0].payload_json["alert"] is False
     assert len(_opps(env)) == 5
     assert _alerts(env) == []

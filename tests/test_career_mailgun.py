@@ -101,7 +101,8 @@ def test_request_posts_the_mime_message_with_basic_auth(mailgun, monkeypatch):
     )
     assert (user, password) == ("api", KEY)
     body = request.content
-    assert b'name="to"' in body and b"someone@example.com" in body
+    assert b'name="to"' in body
+    assert b"someone@example.com" in body
     # The uploaded MIME carries our headers.
     mime = body[body.index(b"From:") :]
     parsed = message_from_bytes(mime)

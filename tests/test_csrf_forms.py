@@ -117,7 +117,8 @@ def test_logout_form_in_the_app_shell_has_the_field(bare):
     form = re.search(
         r'<form method="post" action="/users/logout">(.*?)</form>', html, re.S
     )
-    assert form and 'name="csrf_token"' in form.group(1)
+    assert form
+    assert 'name="csrf_token"' in form.group(1)
 
 
 @pytest.mark.parametrize("path", ["/", "/about"])
@@ -134,7 +135,8 @@ def test_public_page_logout_form_has_the_field_when_logged_in(bare):
     form = re.search(
         r'<form method="post" action="/users/logout">(.*?)</form>', html, re.S
     )
-    assert form and 'name="csrf_token"' in form.group(1)
+    assert form
+    assert 'name="csrf_token"' in form.group(1)
 
 
 # Every POST form in a template must carry the token: csrf_field() in the

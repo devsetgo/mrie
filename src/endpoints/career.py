@@ -328,9 +328,7 @@ async def _doc_discard(kind: DocumentKind, career_user: ModuleUser):
     return _see_other(f"{kind.url}?msg=discarded")
 
 
-async def _doc_import_page(
-    kind: DocumentKind, request: Request, career_user: ModuleUser
-):
+async def _doc_import_page(kind: DocumentKind, request: Request):
     form_html = await render_form_html_async(
         SeedImportForm, **_doc_import_options(kind, request)
     )
@@ -403,10 +401,8 @@ def _add_document_routes(kind: DocumentKind) -> None:
     ):
         return await _doc_discard(kind, career_user)
 
-    async def import_page(
-        request: Request, career_user: ModuleUser = Depends(require_career)
-    ):
-        return await _doc_import_page(kind, request, career_user)
+    async def import_page(request: Request):
+        return await _doc_import_page(kind, request)
 
     async def import_submit(
         request: Request, career_user: ModuleUser = Depends(require_career)
@@ -441,6 +437,8 @@ def _add_document_routes(kind: DocumentKind) -> None:
         import_page,
         methods=["GET"],
         response_class=HTMLResponse,
+        # Access check only: the page needs no user data.
+        dependencies=[Depends(require_career)],
     )
     router.add_api_route(
         f"/{kind.slug}/import",

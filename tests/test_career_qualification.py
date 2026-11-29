@@ -320,7 +320,8 @@ def test_complete_import_queues_one_item_with_only_ids(approved):
     assert item.payload_json["alert"] is True  # a manual import always alerts
     assert item.payload_json["opportunity_id"] == opp
     blob = json.dumps(item.payload_json)
-    assert "engineering" not in blob.lower() and "Example Co" not in blob
+    assert "engineering" not in blob.lower()
+    assert "Example Co" not in blob
 
 
 def test_queueing_again_is_idempotent(approved):
@@ -445,9 +446,8 @@ def test_envelope_has_citable_text_and_none_of_the_private_values(
     _add(approved)
     assert len(fake.envelopes) == 1
     envelope = fake.envelopes[0]
-    assert envelope.paragraph_ids and all(
-        i.startswith("j") for i in envelope.paragraph_ids
-    )
+    assert envelope.paragraph_ids
+    assert all(i.startswith("j") for i in envelope.paragraph_ids)
     assert any(i.startswith("f-") for i in envelope.fact_ids)
     assert any(re.fullmatch(r"c\d+", i) for i in envelope.fact_ids)
     blob = json.dumps(envelope.payload)
@@ -622,7 +622,8 @@ def test_claim_lease_and_fencing(approved, user):
 
     # An expired lease can be retaken, and the old token is then fenced out.
     retaken = approved.portal.call(work_queue._claim, user.user_id, item.pkid)
-    assert retaken is not None and retaken[0] != token
+    assert retaken is not None
+    assert retaken[0] != token
     assert (
         approved.portal.call(
             partial(

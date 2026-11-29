@@ -195,7 +195,8 @@ def test_ashby_parse_basic():
     assert job.location == "Dublin"
     assert job.work_mode == "hybrid"
     text = " | ".join(job.paragraphs)
-    assert "First para." in text and "Second para." in text
+    assert "First para." in text
+    assert "Second para." in text
 
 
 def test_ashby_unlisted_jobs_are_skipped_without_an_error():

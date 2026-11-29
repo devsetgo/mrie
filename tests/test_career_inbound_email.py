@@ -812,7 +812,8 @@ def test_an_unreadable_page_becomes_a_fetch_failed_lead(mail_ready, pages):
     assert lead.reason == "fetch_failed"
     assert decrypt_text(lead.encrypted_url) == LINK
     assert lead.source_id == source.pkid
-    assert _opps(client) == [] and _items(client) == []
+    assert _opps(client) == []
+    assert _items(client) == []
     (message,) = _messages(client)
     assert message.state == "done"
     assert _last_run(client).counts_json["leads"] == 1

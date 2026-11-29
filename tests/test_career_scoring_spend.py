@@ -383,8 +383,9 @@ def test_too_few_dimensions_and_long_summary():
     data["dimensions"] = data["dimensions"][:5]
     with pytest.raises(ValidationError):
         QualificationOutput.model_validate(data)
+    too_long = valid_dict(summary="x" * 601)
     with pytest.raises(ValidationError):
-        QualificationOutput.model_validate(valid_dict(summary="x" * 601))
+        QualificationOutput.model_validate(too_long)
     assert make(summary="x" * 600)
 
 

@@ -438,7 +438,9 @@ def test_unreadable_page_is_a_fetch_failed_lead(disco, search, pages):
     _pass(disco, "--process", "due")
     (lead,) = _leads(disco)
     assert lead.reason == "fetch_failed"
-    assert _opps(disco) == [] and _items(disco) == [] and _alerts(disco) == []
+    assert _opps(disco) == []
+    assert _items(disco) == []
+    assert _alerts(disco) == []
 
 
 def test_posting_without_a_description_is_a_lead(disco, search, pages):
@@ -447,7 +449,9 @@ def test_posting_without_a_description_is_a_lead(disco, search, pages):
     _pass(disco, "--process", "due")
     (lead,) = _leads(disco)
     assert lead.reason == "no_description"
-    assert _opps(disco) == [] and _items(disco) == [] and _alerts(disco) == []
+    assert _opps(disco) == []
+    assert _items(disco) == []
+    assert _alerts(disco) == []
 
 
 def test_posting_that_fails_triage_is_skipped(disco, search, pages):

@@ -167,7 +167,8 @@ def test_module_off_touches_nothing(approved, fake, monkeypatch):
     report = _run(approved)
     assert report.exit_code == 0
     assert report.reason == "career module off"
-    assert report.planned == 0 and not report.results
+    assert report.planned == 0
+    assert not report.results
     assert fake.titles == []
     assert set(_states(approved)) == {"pending"}
 
@@ -332,7 +333,8 @@ def test_live_lease_is_not_taken(approved, fake, ai_on):
     assert report.planned == 0
     assert fake.titles == []
     row = _items(approved)[0]
-    assert row.state == "leased" and row.lease_token == "live-token"
+    assert row.state == "leased"
+    assert row.lease_token == "live-token"
 
 
 def test_two_runs_at_once_assess_once(approved, fake, ai_on, user):
@@ -392,7 +394,8 @@ def test_plain_error_releases_the_reservation(approved, fake, ai_on, user):
     assert [r.status for r in _rows(approved, CareerUsageLedger)] == ["released"]
     assert approved.portal.call(_spent, user.user_id) == 0
     row = _items(approved)[0]
-    assert row.state == "retry_wait" and row.last_error_code == "api_error"
+    assert row.state == "retry_wait"
+    assert row.last_error_code == "api_error"
 
 
 @pytest.mark.parametrize(

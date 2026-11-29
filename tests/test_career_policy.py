@@ -317,7 +317,8 @@ def test_another_user_sees_none_of_the_document(logged_in_client, career_on, slu
     assert "Upper Midwest" not in page
     assert "Alder Vale" not in page
     edit = logged_in_client.get(f"/career/{slug}/edit").text
-    assert "Upper Midwest" not in edit and "Alder Vale" not in edit
+    assert "Upper Midwest" not in edit
+    assert "Alder Vale" not in edit
 
     assert (
         _approve(logged_in_client, slug, draft_hash="0" * 64).headers["location"]
