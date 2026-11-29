@@ -107,35 +107,40 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _decrypted(name: str, value: Any, include_files: bool) -> dict[str, Any]:
+    """The export key/value pairs for one encrypted_* column."""
+    key = name.removeprefix("encrypted_")
+    if value is None:
+        return {key: None}
+    if name == _FILE_COLUMN:
+        return _decrypted_file(value, include_files)
+    try:
+        text = decrypt_text(value)
+        return {key: json.loads(text) if name in _JSON_COLUMNS else text}
+    except Exception:
+        return {key: DECRYPT_FAILED}
+
+
+def _decrypted_file(value: Any, include_files: bool) -> dict[str, Any]:
+    if not include_files:
+        return {"file_base64": None, "file_included": False}
+    try:
+        encoded = base64.b64encode(decrypt_bytes(value)).decode()
+    except Exception:
+        return {"file_base64": DECRYPT_FAILED, "file_included": False}
+    return {"file_base64": encoded, "file_included": True}
+
+
 def _row(row, include_files: bool) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for column in row.__table__.columns:
         name, value = column.name, getattr(row, column.name)
         if name in ("user_id", "key_version"):
             continue  # the whole export is one user's; key_version is internal
-        if not name.startswith("encrypted_"):
-            out[name] = _plain(value)
-            continue
-        key = name.removeprefix("encrypted_")
-        if value is None:
-            out[key] = None
-        elif name == _FILE_COLUMN:
-            if not include_files:
-                out["file_base64"] = None
-                out["file_included"] = False
-                continue
-            try:
-                out["file_base64"] = base64.b64encode(decrypt_bytes(value)).decode()
-                out["file_included"] = True
-            except Exception:
-                out["file_base64"] = DECRYPT_FAILED
-                out["file_included"] = False
+        if name.startswith("encrypted_"):
+            out.update(_decrypted(name, value, include_files))
         else:
-            try:
-                text = decrypt_text(value)
-                out[key] = json.loads(text) if name in _JSON_COLUMNS else text
-            except Exception:
-                out[key] = DECRYPT_FAILED
+            out[name] = _plain(value)
     return out
 
 

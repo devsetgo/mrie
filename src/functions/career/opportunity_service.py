@@ -200,6 +200,114 @@ async def _store_snapshot(
     )
 
 
+async def _create_opportunity(
+    session, user_id: str, item: ImportInput, company_id: str | None, now: datetime
+) -> str:
+    opportunity_id = str(uuid.uuid4())
+    reason = item.incomplete_reason()
+    session.add(
+        CareerOpportunities(
+            pkid=opportunity_id,
+            user_id=user_id,
+            company_id=company_id,
+            company_confidential=item.company_confidential and not company_id,
+            title=(item.title or "Untitled posting")[:300],
+            normalized_title=normalize_title(item.title or ""),
+            canonical_url=item.canonical_url,
+            requisition_id=item.requisition_id,
+            location_text=item.location,
+            remote_mode=item.remote_mode,
+            first_seen_at=now,
+            last_seen_at=now,
+            posted_at=item.posted_at,
+            posted_date_source=item.posted_date_source,
+            completeness="incomplete" if reason else "complete",
+            incomplete_reason=reason,
+        )
+    )
+    await session.flush()
+    return opportunity_id
+
+
+async def _refresh_seen(
+    session,
+    user_id: str,
+    opportunity_id: str,
+    item: ImportInput,
+    company_id: str | None,
+    now: datetime,
+) -> None:
+    # Seen again: fill what was unknown, never overwrite what's known.
+    row = (
+        await session.execute(
+            Select(CareerOpportunities).where(
+                CareerOpportunities.user_id == user_id,
+                CareerOpportunities.pkid == opportunity_id,
+            )
+        )
+    ).scalar_one()
+    row.last_seen_at = now
+    for column, value in (
+        ("company_id", company_id),
+        ("canonical_url", item.canonical_url),
+        ("requisition_id", item.requisition_id),
+        ("location_text", item.location),
+    ):
+        if getattr(row, column) is None and value is not None:
+            setattr(row, column, value)
+    if row.remote_mode == "unknown" and item.remote_mode != "unknown":
+        row.remote_mode = item.remote_mode
+    if row.posted_at is None and item.posted_at is not None:
+        row.posted_at = item.posted_at
+        row.posted_date_source = item.posted_date_source
+
+
+def _source_conflict_values(item: ImportInput, now: datetime) -> dict:
+    values = {"last_seen_at": now, "fetch_status": item.fetch_status}
+    if item.search_source_id:
+        # A feed seeing it again resets misses and adopts a row first made by
+        # hand; a manual import leaves the feed link alone.
+        values["search_source_id"] = item.search_source_id
+        values["consecutive_misses"] = 0
+    return values
+
+
+async def _upsert_sources(
+    session,
+    user_id: str,
+    opportunity_id: str,
+    item: ImportInput,
+    keys: list[str],
+    now: datetime,
+) -> str | None:
+    """One source row per identity key; returns the first one's id."""
+    source_id = None
+    for key in keys:
+        inserted = await session.execute(
+            sqlite_insert(CareerOpportunitySources)
+            .values(
+                pkid=str(uuid.uuid4()),
+                user_id=user_id,
+                opportunity_id=opportunity_id,
+                source_type=item.source_type,
+                source_label=item.source_label[:100],
+                identity_key=key[:2100],
+                canonical_url=item.canonical_url,
+                discovered_at=now,
+                last_seen_at=now,
+                fetch_status=item.fetch_status,
+                search_source_id=item.search_source_id,
+            )
+            .on_conflict_do_update(
+                index_elements=["user_id", "identity_key"],
+                set_=_source_conflict_values(item, now),
+            )
+            .returning(CareerOpportunitySources.pkid)
+        )
+        source_id = source_id or inserted.scalar_one()
+    return source_id
+
+
 async def _import_once(user_id: str, item: ImportInput) -> ImportOutcome:
     now = _now()
     keys = item.identity_keys()
@@ -209,94 +317,16 @@ async def _import_once(user_id: str, item: ImportInput) -> ImportOutcome:
         )
         opportunity_id = await _matching_opportunity(session, user_id, keys)
         created = opportunity_id is None
-        if created:
-            opportunity_id = str(uuid.uuid4())
-            reason = item.incomplete_reason()
-            session.add(
-                CareerOpportunities(
-                    pkid=opportunity_id,
-                    user_id=user_id,
-                    company_id=company_id,
-                    company_confidential=item.company_confidential and not company_id,
-                    title=(item.title or "Untitled posting")[:300],
-                    normalized_title=normalize_title(item.title or ""),
-                    canonical_url=item.canonical_url,
-                    requisition_id=item.requisition_id,
-                    location_text=item.location,
-                    remote_mode=item.remote_mode,
-                    first_seen_at=now,
-                    last_seen_at=now,
-                    posted_at=item.posted_at,
-                    posted_date_source=item.posted_date_source,
-                    completeness="incomplete" if reason else "complete",
-                    incomplete_reason=reason,
-                )
+        if opportunity_id is None:
+            opportunity_id = await _create_opportunity(
+                session, user_id, item, company_id, now
             )
-            await session.flush()
         else:
-            # Seen again: fill what was unknown, never overwrite what's known.
-            row = (
-                await session.execute(
-                    Select(CareerOpportunities).where(
-                        CareerOpportunities.user_id == user_id,
-                        CareerOpportunities.pkid == opportunity_id,
-                    )
-                )
-            ).scalar_one()
-            row.last_seen_at = now
-            for column, value in (
-                ("company_id", company_id),
-                ("canonical_url", item.canonical_url),
-                ("requisition_id", item.requisition_id),
-                ("location_text", item.location),
-            ):
-                if getattr(row, column) is None and value is not None:
-                    setattr(row, column, value)
-            if row.remote_mode == "unknown" and item.remote_mode != "unknown":
-                row.remote_mode = item.remote_mode
-            if row.posted_at is None and item.posted_at is not None:
-                row.posted_at = item.posted_at
-                row.posted_date_source = item.posted_date_source
+            await _refresh_seen(session, user_id, opportunity_id, item, company_id, now)
 
-        source_id = None
-        for key in keys:
-            inserted = await session.execute(
-                sqlite_insert(CareerOpportunitySources)
-                .values(
-                    pkid=str(uuid.uuid4()),
-                    user_id=user_id,
-                    opportunity_id=opportunity_id,
-                    source_type=item.source_type,
-                    source_label=item.source_label[:100],
-                    identity_key=key[:2100],
-                    canonical_url=item.canonical_url,
-                    discovered_at=now,
-                    last_seen_at=now,
-                    fetch_status=item.fetch_status,
-                    search_source_id=item.search_source_id,
-                )
-                .on_conflict_do_update(
-                    index_elements=["user_id", "identity_key"],
-                    set_={
-                        "last_seen_at": now,
-                        "fetch_status": item.fetch_status,
-                        # A feed seeing it again resets misses and adopts a
-                        # row first made by hand; a manual import leaves the
-                        # feed link alone.
-                        **(
-                            {
-                                "search_source_id": item.search_source_id,
-                                "consecutive_misses": 0,
-                            }
-                            if item.search_source_id
-                            else {}
-                        ),
-                    },
-                )
-                .returning(CareerOpportunitySources.pkid)
-            )
-            source_id = source_id or inserted.scalar_one()
-
+        source_id = await _upsert_sources(
+            session, user_id, opportunity_id, item, keys, now
+        )
         if item.description is not None and item.description.paragraphs:
             await _store_snapshot(
                 session, user_id, opportunity_id, source_id, item.description

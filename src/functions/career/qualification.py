@@ -77,21 +77,25 @@ class Envelope:
         return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
 
 
-def _profile_facts(profile: CareerProfileV1) -> list[dict]:
-    facts = []
+def _add_fact(facts: list[dict], context: str, statement: str) -> None:
+    """An owner-confirmed fact; the id is the next free "cN"."""
+    facts.append(
+        {
+            "id": f"c{len(facts) + 1}",
+            "context": context,
+            "statement": statement,
+            "verification": "owner_confirmed",
+        }
+    )
+
+
+def _employment_facts(profile: CareerProfileV1, facts: list[dict]) -> None:
     for role in profile.employment:
         context = (
             f"{role.title}, {role.employer} ({role.start} to {role.end or 'present'})"
         )
         if role.responsibilities:
-            facts.append(
-                {
-                    "id": f"c{len(facts) + 1}",
-                    "context": context,
-                    "statement": f"Responsibilities: {role.responsibilities}",
-                    "verification": "owner_confirmed",
-                }
-            )
+            _add_fact(facts, context, f"Responsibilities: {role.responsibilities}")
         for fact in role.facts:
             facts.append(
                 {
@@ -102,18 +106,8 @@ def _profile_facts(profile: CareerProfileV1) -> list[dict]:
                 }
             )
 
-    def context_fact(context: str, statement: str) -> None:
-        facts.append(
-            {
-                "id": f"c{len(facts) + 1}",
-                "context": context,
-                "statement": statement,
-                "verification": "owner_confirmed",
-            }
-        )
 
-    if profile.professional_summary:
-        context_fact("Professional summary", profile.professional_summary)
+def _leadership_facts(profile: CareerProfileV1, facts: list[dict]) -> None:
     lead = profile.leadership
     for label, value in (
         ("Current organization size", lead.current_team_size),
@@ -126,27 +120,42 @@ def _profile_facts(profile: CareerProfileV1) -> list[dict]:
         ("Vendor and contract authority", lead.vendor_authority),
     ):
         if value is not None:
-            context_fact("Leadership", f"{label}: {value}")
+            _add_fact(facts, "Leadership", f"{label}: {value}")
     if lead.annual_budget_minor is not None:
-        context_fact(
+        _add_fact(
+            facts,
             "Leadership",
             f"Annual budget owned: {lead.annual_budget_minor // 100:,} {lead.budget_currency}",
         )
+
+
+def _background_facts(profile: CareerProfileV1, facts: list[dict]) -> None:
     for e in profile.education:
         parts = [e.degree, e.discipline, e.institution, e.status.replace("_", " ")]
-        context_fact("Education", ", ".join(p for p in parts if p))
+        _add_fact(facts, "Education", ", ".join(p for p in parts if p))
     for group in profile.skill_groups:
         if group.skills:
-            context_fact(f"Skills: {group.category}", ", ".join(group.skills))
+            _add_fact(facts, f"Skills: {group.category}", ", ".join(group.skills))
     for label, values in (
         ("Industries", profile.industries),
         ("Transferable competencies", profile.competencies),
         ("Projects", profile.projects),
     ):
         if values:
-            context_fact(label, ", ".join(values))
+            _add_fact(facts, label, ", ".join(values))
+
+
+def _profile_facts(profile: CareerProfileV1) -> list[dict]:
+    facts: list[dict] = []
+    _employment_facts(profile, facts)
+    if profile.professional_summary:
+        _add_fact(facts, "Professional summary", profile.professional_summary)
+    _leadership_facts(profile, facts)
+    _background_facts(profile, facts)
     if profile.work_eligibility.security_clearance:
-        context_fact("Security clearance", profile.work_eligibility.security_clearance)
+        _add_fact(
+            facts, "Security clearance", profile.work_eligibility.security_clearance
+        )
     return facts
 
 

@@ -331,22 +331,10 @@ async def _note_rejection(source_id: str, reason: Reject) -> None:
         await session.commit()
 
 
-async def receive(form) -> Received:
-    """
-    Mailgun's POST (form fields). Verifies it, keeps its job links and makes
-    the user's source due. Never raises for bad input.
-    """
-    if not configured():
-        return Received(False, Reject.OFF)
-    timestamp = str(form.get("timestamp") or "")
-    token = str(form.get("token") or "")
-    if not signature_ok(timestamp, token, str(form.get("signature") or "")):
-        return Received(False, Reject.BAD_SIGNATURE)
-    if not fresh(timestamp):
-        return Received(False, Reject.STALE)
-    user_token = token_from_recipient(str(form.get("recipient") or ""))
-    if user_token is None:
-        return Received(False, Reject.UNKNOWN_RECIPIENT)
+async def _find_source(
+    user_token: str,
+) -> tuple[CareerSearchSources, CareerEmailSettings | None] | None:
+    """The enabled forwarding source for this token, with its owner's mail prefs."""
     async with async_db.get_db_session() as session:
         source = (
             await session.execute(
@@ -358,7 +346,7 @@ async def receive(form) -> Received:
             )
         ).scalar_one_or_none()
         if source is None:
-            return Received(False, Reject.UNKNOWN_RECIPIENT)
+            return None
         prefs = (
             await session.execute(
                 Select(CareerEmailSettings).where(
@@ -366,30 +354,31 @@ async def receive(form) -> Received:
                 )
             )
         ).scalar_one_or_none()
+    return source, prefs
+
+
+def _sender_problem(form, prefs: CareerEmailSettings | None) -> Reject | None:
+    """Why the sender can't be trusted, or None."""
     confirmed = (
         decrypt_text(prefs.encrypted_address)
         if prefs and prefs.address_verified_at and prefs.encrypted_address
         else None
     )
-    reason = None
     if confirmed is None:
-        reason = Reject.NOT_CONFIRMED
-    elif not sender_matches(
+        return Reject.NOT_CONFIRMED
+    if not sender_matches(
         confirmed, str(form.get("sender") or ""), str(form.get("from") or "")
     ):
-        reason = Reject.WRONG_SENDER
-    elif not authenticated(str(form.get("message-headers") or "")):
-        reason = Reject.NOT_AUTHENTICATED
-    if reason:
-        await _note_rejection(source.pkid, reason)
-        return Received(False, reason)
+        return Reject.WRONG_SENDER
+    if not authenticated(str(form.get("message-headers") or "")):
+        return Reject.NOT_AUTHENTICATED
+    return None
 
-    links = extract_links(
-        str(form.get("body-html") or ""), str(form.get("body-plain") or "")
-    )
-    if not links:
-        await _note_rejection(source.pkid, Reject.NO_LINKS)
-        return Received(False, Reject.NO_LINKS)
+
+async def _store(
+    source: CareerSearchSources, links: list[list[str]], form, token: str
+) -> Received:
+    """Keeps the message (once) and makes the source due."""
     # Mailgun's token is unique per delivery; the Message-Id catches the same
     # alert forwarded twice.
     message_id = str(form.get("Message-Id") or form.get("message-id") or token)
@@ -422,6 +411,40 @@ async def receive(form) -> Received:
         )
         await session.commit()
     return Received(True, None, len(links))
+
+
+async def receive(form) -> Received:
+    """
+    Mailgun's POST (form fields). Verifies it, keeps its job links and makes
+    the user's source due. Never raises for bad input.
+    """
+    if not configured():
+        return Received(False, Reject.OFF)
+    timestamp = str(form.get("timestamp") or "")
+    token = str(form.get("token") or "")
+    if not signature_ok(timestamp, token, str(form.get("signature") or "")):
+        return Received(False, Reject.BAD_SIGNATURE)
+    if not fresh(timestamp):
+        return Received(False, Reject.STALE)
+    user_token = token_from_recipient(str(form.get("recipient") or ""))
+    if user_token is None:
+        return Received(False, Reject.UNKNOWN_RECIPIENT)
+    found = await _find_source(user_token)
+    if found is None:
+        return Received(False, Reject.UNKNOWN_RECIPIENT)
+    source, prefs = found
+    reason = _sender_problem(form, prefs)
+    if reason:
+        await _note_rejection(source.pkid, reason)
+        return Received(False, reason)
+
+    links = extract_links(
+        str(form.get("body-html") or ""), str(form.get("body-plain") or "")
+    )
+    if not links:
+        await _note_rejection(source.pkid, Reject.NO_LINKS)
+        return Received(False, Reject.NO_LINKS)
+    return await _store(source, links, form, token)
 
 
 # --- processing (worker) --------------------------------------------------------

@@ -233,146 +233,185 @@ async def career_dashboard(
     )
 
 
+def _doc_display(kind: DocumentKind, document) -> str:
+    return kind.form.render_display(
+        kind.to_form(document), framework="bootstrap", layout="wizard"
+    )
+
+
+def _doc_page(kind: DocumentKind, request: Request, template: str, **context):
+    return templates.TemplateResponse(
+        request=request,
+        name=f"career/{template}",
+        context={"kind": kind, **context},
+    )
+
+
+def _doc_wizard_options(kind: DocumentKind, request: Request) -> dict:
+    return form_options(request, f"{kind.url}/edit", **kind.wizard_options)
+
+
+def _doc_import_options(kind: DocumentKind, request: Request) -> dict:
+    return form_options(request, f"{kind.url}/import")
+
+
+async def _doc_show(
+    kind: DocumentKind, request: Request, msg: str | None, career_user: ModuleUser
+):
+    state = await kind.store.get_state(career_user.user_id)
+    return _doc_page(
+        kind,
+        request,
+        "document.html",
+        state=state,
+        versions=await kind.store.list_versions(career_user.user_id),
+        draft_html=_doc_display(kind, state.draft) if state.draft else None,
+        active_html=_doc_display(kind, state.active) if state.active else None,
+        message=DOCUMENT_MESSAGES.get(msg or ""),
+        csrf_token=issue_csrf_token(request),
+    )
+
+
+async def _doc_edit(kind: DocumentKind, request: Request, career_user: ModuleUser):
+    state = await kind.store.get_state(career_user.user_id)
+    start = state.draft or state.active
+    start_data = kind.to_form(start) if start else None
+    options = _doc_wizard_options(kind, request)
+    try:
+        form_html = await render_form_html_async(
+            kind.form, form_data=start_data, draft=state.wizard_state, **options
+        )
+    except ValueError:
+        # The saved steps no longer fit the form (it changed in a
+        # release). Start again from the draft or approved version.
+        logger.warning(f"career {kind.slug} wizard state discarded: no longer valid")
+        await kind.store.clear_wizard_state(career_user.user_id)
+        form_html = await render_form_html_async(
+            kind.form, form_data=start_data, **options
+        )
+    return _doc_page(kind, request, "document_edit.html", form_html=form_html)
+
+
+async def _doc_edit_step(kind: DocumentKind, request: Request, career_user: ModuleUser):
+    state = await kind.store.get_state(career_user.user_id)
+    start = state.draft or state.active
+    options = _doc_wizard_options(kind, request)
+    try:
+        result = kind.form.validate_step(
+            await request.form(), draft=state.wizard_state, **options
+        )
+    except ValueError:
+        await kind.store.clear_wizard_state(career_user.user_id)
+        return _see_other(f"{kind.url}/edit")
+
+    if result.is_complete:
+        await kind.store.save_draft(
+            career_user.user_id, kind.from_form(result.data, state)
+        )
+        return _see_other(f"{kind.url}?msg=saved")
+    if result.is_valid:
+        await kind.store.save_wizard_state(career_user.user_id, result.draft)
+    form_html = await result.render_async(data=kind.to_form(start) if start else None)
+    return _doc_page(kind, request, "document_edit.html", form_html=form_html)
+
+
+async def _doc_approve(kind: DocumentKind, request: Request, career_user: ModuleUser):
+    expected = (await request.form()).get("draft_hash")
+    outcome, _ = await kind.store.approve_draft(
+        career_user.user_id, expected if isinstance(expected, str) else ""
+    )
+    return _see_other(f"{kind.url}?msg={outcome.value}")
+
+
+async def _doc_discard(kind: DocumentKind, career_user: ModuleUser):
+    await kind.store.discard_draft(career_user.user_id)
+    return _see_other(f"{kind.url}?msg=discarded")
+
+
+async def _doc_import_page(
+    kind: DocumentKind, request: Request, career_user: ModuleUser
+):
+    form_html = await render_form_html_async(
+        SeedImportForm, **_doc_import_options(kind, request)
+    )
+    return _doc_page(kind, request, DOCUMENT_IMPORT_TEMPLATE, form_html=form_html)
+
+
+def _seed_document(kind: DocumentKind, result, state) -> tuple[Any, str | None]:
+    """The imported document, or (None, the reason it can't be imported)."""
+    if state.editing and not result.data["replace_draft"]:
+        return (
+            None,
+            "You already have a draft. Tick 'Replace my current draft' to overwrite it.",
+        )
+    try:
+        return kind.from_seed(result.data["seed_text"], state), None
+    except SeedImportError as exc:
+        return None, str(exc)
+
+
+async def _doc_import_submit(
+    kind: DocumentKind, request: Request, career_user: ModuleUser
+):
+    options = _doc_import_options(kind, request)
+    result = SeedImportForm.validate(await request.form(), **options)
+    if not result.is_valid:
+        form_html = await result.render_with_errors_async()
+        return _doc_page(kind, request, DOCUMENT_IMPORT_TEMPLATE, form_html=form_html)
+
+    state = await kind.store.get_state(career_user.user_id)
+    document, error = _seed_document(kind, result, state)
+    if error:
+        # Re-render with the pasted text kept, so a fix doesn't mean
+        # pasting it again.
+        form_html = await render_form_html_async(
+            SeedImportForm,
+            form_data=result.data,
+            errors={"seed_text": error},
+            **options,
+        )
+        return _doc_page(kind, request, DOCUMENT_IMPORT_TEMPLATE, form_html=form_html)
+
+    await kind.store.save_draft(career_user.user_id, document)
+    return _see_other(f"{kind.url}?msg=imported")
+
+
 def _add_document_routes(kind: DocumentKind) -> None:
-    edit_url = f"{kind.url}/edit"
-    import_url = f"{kind.url}/import"
-
-    def display(document) -> str:
-        return kind.form.render_display(
-            kind.to_form(document), framework="bootstrap", layout="wizard"
-        )
-
-    def page(request: Request, template: str, **context):
-        return templates.TemplateResponse(
-            request=request,
-            name=f"career/{template}",
-            context={"kind": kind, **context},
-        )
-
-    def wizard_options(request: Request) -> dict:
-        return form_options(request, edit_url, **kind.wizard_options)
-
+    # Thin route functions: the work is in the module-level _doc_* helpers.
     async def show(
         request: Request,
         msg: str | None = None,
         career_user: ModuleUser = Depends(require_career),
     ):
-        state = await kind.store.get_state(career_user.user_id)
-        return page(
-            request,
-            "document.html",
-            state=state,
-            versions=await kind.store.list_versions(career_user.user_id),
-            draft_html=display(state.draft) if state.draft else None,
-            active_html=display(state.active) if state.active else None,
-            message=DOCUMENT_MESSAGES.get(msg or ""),
-            csrf_token=issue_csrf_token(request),
-        )
+        return await _doc_show(kind, request, msg, career_user)
 
     async def edit(request: Request, career_user: ModuleUser = Depends(require_career)):
-        state = await kind.store.get_state(career_user.user_id)
-        start = state.draft or state.active
-        start_data = kind.to_form(start) if start else None
-        options = wizard_options(request)
-        try:
-            form_html = await render_form_html_async(
-                kind.form, form_data=start_data, draft=state.wizard_state, **options
-            )
-        except ValueError:
-            # The saved steps no longer fit the form (it changed in a
-            # release). Start again from the draft or approved version.
-            logger.warning(
-                f"career {kind.slug} wizard state discarded: no longer valid"
-            )
-            await kind.store.clear_wizard_state(career_user.user_id)
-            form_html = await render_form_html_async(
-                kind.form, form_data=start_data, **options
-            )
-        return page(request, "document_edit.html", form_html=form_html)
+        return await _doc_edit(kind, request, career_user)
 
     async def edit_step(
         request: Request, career_user: ModuleUser = Depends(require_career)
     ):
-        state = await kind.store.get_state(career_user.user_id)
-        start = state.draft or state.active
-        options = wizard_options(request)
-        try:
-            result = kind.form.validate_step(
-                await request.form(), draft=state.wizard_state, **options
-            )
-        except ValueError:
-            await kind.store.clear_wizard_state(career_user.user_id)
-            return _see_other(edit_url)
-
-        if result.is_complete:
-            await kind.store.save_draft(
-                career_user.user_id, kind.from_form(result.data, state)
-            )
-            return _see_other(f"{kind.url}?msg=saved")
-        if result.is_valid:
-            await kind.store.save_wizard_state(career_user.user_id, result.draft)
-        form_html = await result.render_async(
-            data=kind.to_form(start) if start else None
-        )
-        return page(request, "document_edit.html", form_html=form_html)
+        return await _doc_edit_step(kind, request, career_user)
 
     async def approve(
         request: Request, career_user: ModuleUser = Depends(require_career)
     ):
-        expected = (await request.form()).get("draft_hash")
-        outcome, _ = await kind.store.approve_draft(
-            career_user.user_id, expected if isinstance(expected, str) else ""
-        )
-        return _see_other(f"{kind.url}?msg={outcome.value}")
+        return await _doc_approve(kind, request, career_user)
 
     async def discard(
         request: Request, career_user: ModuleUser = Depends(require_career)
     ):
-        await kind.store.discard_draft(career_user.user_id)
-        return _see_other(f"{kind.url}?msg=discarded")
-
-    def import_options(request: Request) -> dict:
-        return form_options(request, import_url)
+        return await _doc_discard(kind, career_user)
 
     async def import_page(
         request: Request, career_user: ModuleUser = Depends(require_career)
     ):
-        form_html = await render_form_html_async(
-            SeedImportForm, **import_options(request)
-        )
-        return page(request, DOCUMENT_IMPORT_TEMPLATE, form_html=form_html)
+        return await _doc_import_page(kind, request, career_user)
 
     async def import_submit(
         request: Request, career_user: ModuleUser = Depends(require_career)
     ):
-        options = import_options(request)
-        result = SeedImportForm.validate(await request.form(), **options)
-        if not result.is_valid:
-            form_html = await result.render_with_errors_async()
-            return page(request, DOCUMENT_IMPORT_TEMPLATE, form_html=form_html)
-
-        state = await kind.store.get_state(career_user.user_id)
-        error = None
-        if state.editing and not result.data["replace_draft"]:
-            error = "You already have a draft. Tick 'Replace my current draft' to overwrite it."
-        else:
-            try:
-                document = kind.from_seed(result.data["seed_text"], state)
-            except SeedImportError as exc:
-                error = str(exc)
-        if error:
-            # Re-render with the pasted text kept, so a fix doesn't mean
-            # pasting it again.
-            form_html = await render_form_html_async(
-                SeedImportForm,
-                form_data=result.data,
-                errors={"seed_text": error},
-                **options,
-            )
-            return page(request, DOCUMENT_IMPORT_TEMPLATE, form_html=form_html)
-
-        await kind.store.save_draft(career_user.user_id, document)
-        return _see_other(f"{kind.url}?msg=imported")
+        return await _doc_import_submit(kind, request, career_user)
 
     csrf = CAREER_POST
     router.add_api_route(
@@ -1694,6 +1733,59 @@ async def lead_action(
     raise HTTPException(status_code=404)
 
 
+async def _source_set_enabled(uid: str, source_id: str, enable: bool) -> Response:
+    if not await source_service.set_enabled(uid, source_id, enable):
+        raise HTTPException(status_code=404)
+    return _see_other(f"{SOURCES_URL}?msg={'enabled' if enable else 'disabled'}")
+
+
+async def _source_enable(career_user, source_id, background) -> Response:
+    return await _source_set_enabled(career_user.user_id, source_id, True)
+
+
+async def _source_disable(career_user, source_id, background) -> Response:
+    return await _source_set_enabled(career_user.user_id, source_id, False)
+
+
+async def _source_delete(career_user, source_id, background) -> Response:
+    if not await source_service.delete_source(career_user.user_id, source_id):
+        raise HTTPException(status_code=404)
+    return _see_other(f"{SOURCES_URL}?msg=deleted")
+
+
+async def _source_run(career_user, source_id, background) -> Response:
+    blocked = await _search_blocked(career_user)
+    if blocked:
+        return _see_other(f"{SOURCES_URL}?msg={blocked}")
+    if not await source_service.make_due_now(career_user.user_id, source_id):
+        raise HTTPException(status_code=404)
+    background.add_task(_run_in_background, career_user, source_id)
+    return _see_other(f"{SOURCES_URL}?msg=run")
+
+
+async def _source_check(career_user, source_id, background) -> Response:
+    blocked = await _search_blocked(career_user)
+    if blocked:
+        return _see_other(f"{SOURCES_URL}?msg={blocked}")
+    result = await source_service.check_source(career_user.user_id, source_id)
+    if not result["found"]:
+        raise HTTPException(status_code=404)
+    if not result["ok"]:
+        return _see_other(f"{SOURCES_URL}?msg=check_failed&error={result['error']}")
+    return _see_other(
+        f"{SOURCES_URL}?msg=checked&jobs={result['jobs']}&matched={result['matched']}"
+    )
+
+
+_SOURCE_ACTIONS = {
+    "enable": _source_enable,
+    "disable": _source_disable,
+    "delete": _source_delete,
+    "run": _source_run,
+    "check": _source_check,
+}
+
+
 @router.post(
     "/sources/{source_id}/{action}", dependencies=CAREER_POST, responses=NOT_FOUND
 )
@@ -1703,36 +1795,10 @@ async def sources_action(
     background: BackgroundTasks,
     career_user: ModuleUser = Depends(require_career),
 ):
-    uid = career_user.user_id
-    if action in ("enable", "disable"):
-        if not await source_service.set_enabled(uid, source_id, action == "enable"):
-            raise HTTPException(status_code=404)
-        return _see_other(f"{SOURCES_URL}?msg={action}d")
-    if action == "delete":
-        if not await source_service.delete_source(uid, source_id):
-            raise HTTPException(status_code=404)
-        return _see_other(f"{SOURCES_URL}?msg=deleted")
-    if action == "run":
-        blocked = await _search_blocked(career_user)
-        if blocked:
-            return _see_other(f"{SOURCES_URL}?msg={blocked}")
-        if not await source_service.make_due_now(uid, source_id):
-            raise HTTPException(status_code=404)
-        background.add_task(_run_in_background, career_user, source_id)
-        return _see_other(f"{SOURCES_URL}?msg=run")
-    if action == "check":
-        blocked = await _search_blocked(career_user)
-        if blocked:
-            return _see_other(f"{SOURCES_URL}?msg={blocked}")
-        result = await source_service.check_source(uid, source_id)
-        if not result["found"]:
-            raise HTTPException(status_code=404)
-        if not result["ok"]:
-            return _see_other(f"{SOURCES_URL}?msg=check_failed&error={result['error']}")
-        return _see_other(
-            f"{SOURCES_URL}?msg=checked&jobs={result['jobs']}&matched={result['matched']}"
-        )
-    raise HTTPException(status_code=404)
+    handler = _SOURCE_ACTIONS.get(action)
+    if handler is None:
+        raise HTTPException(status_code=404)
+    return await handler(career_user, source_id, background)
 
 
 # --- email alerts (E7b) -----------------------------------------------------------

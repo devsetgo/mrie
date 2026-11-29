@@ -480,6 +480,28 @@ class RunCounts:
         return {k: v for k, v in self.__dict__.items() if k != "extra"} | self.extra
 
 
+def _feed_import_input(
+    source: CareerSearchSources, adapter, job: FeedJob
+) -> ImportInput:
+    url = canonical_url(job.url) if job.url else None
+    return ImportInput(
+        source_type=f"feed_{source.provider}",
+        source_label=f"{adapter.label}: {source.company_name}"[:100],
+        title=job.title,
+        company=source.company_name,
+        canonical_url=url,
+        provider_key=adapter.identity(source.board_key, job),
+        requisition_id=job.requisition_id,
+        location=job.location,
+        posted_at=job.posted_at,
+        posted_date_source="posting" if job.posted_at else None,
+        description=build_description(list(job.paragraphs)) if job.paragraphs else None,
+        fetch_status="ok",
+        remote_mode=job.work_mode,
+        search_source_id=source.pkid,
+    )
+
+
 async def _ingest(
     user, source: CareerSearchSources, feed: ParsedFeed, counts: RunCounts
 ) -> None:
@@ -497,25 +519,7 @@ async def _ingest(
         if counts.new >= MAX_NEW_PER_RUN:
             counts.deferred += 1
             continue
-        url = canonical_url(job.url) if job.url else None
-        item = ImportInput(
-            source_type=f"feed_{source.provider}",
-            source_label=f"{adapter.label}: {source.company_name}"[:100],
-            title=job.title,
-            company=source.company_name,
-            canonical_url=url,
-            provider_key=adapter.identity(source.board_key, job),
-            requisition_id=job.requisition_id,
-            location=job.location,
-            posted_at=job.posted_at,
-            posted_date_source="posting" if job.posted_at else None,
-            description=build_description(list(job.paragraphs))
-            if job.paragraphs
-            else None,
-            fetch_status="ok",
-            remote_mode=job.work_mode,
-            search_source_id=source.pkid,
-        )
+        item = _feed_import_input(source, adapter, job)
         outcome = await import_opportunity(user.user_id, item)
         if outcome.created:
             counts.new += 1
@@ -568,41 +572,52 @@ async def _track_misses(
         by_opportunity: dict[str, list] = {}
         for row in rows:
             by_opportunity.setdefault(row.opportunity_id, []).append(row)
-        states: dict[str, str] = {}
-        for opportunity_id, opp_rows in by_opportunity.items():
-            if any(r.identity_key in seen for r in opp_rows):
-                for r in opp_rows:
-                    r.consecutive_misses = 0
-                    r.last_seen_at = now
-                states[opportunity_id] = "open"
-                continue
-            for r in opp_rows:
-                r.consecutive_misses += 1
-            misses = min(r.consecutive_misses for r in opp_rows)
-            last_seen = max(r.last_seen_at for r in opp_rows)
-            gone = misses >= MISSES_TO_CLOSE and now - last_seen >= interval
-            states[opportunity_id] = "possibly_closed" if gone else "unchanged"
-        for opportunity_id, state in states.items():
-            if state == "unchanged":
-                continue
-            result = await session.execute(
-                update(CareerOpportunities)
-                .where(
-                    CareerOpportunities.user_id == user_id,
-                    CareerOpportunities.pkid == opportunity_id,
-                    CareerOpportunities.availability_state != state,
-                )
-                .values(availability_state=state)
-            )
-            if state == "possibly_closed" and result.rowcount:
-                counts.extra["possibly_closed"] = (
-                    counts.extra.get("possibly_closed", 0) + 1
-                )
-            elif state == "open" and result.rowcount:
-                counts.extra["confirmed_open"] = (
-                    counts.extra.get("confirmed_open", 0) + 1
-                )
+        states = {
+            opportunity_id: _judge_opportunity(opp_rows, seen, now, interval)
+            for opportunity_id, opp_rows in by_opportunity.items()
+        }
+        await _apply_states(session, user_id, states, counts)
         await session.commit()
+
+
+def _judge_opportunity(
+    opp_rows: list, seen: set[str], now: datetime, interval: timedelta
+) -> str:
+    """Resets or misses all of one opportunity's rows; returns its new state."""
+    if any(r.identity_key in seen for r in opp_rows):
+        for r in opp_rows:
+            r.consecutive_misses = 0
+            r.last_seen_at = now
+        return "open"
+    for r in opp_rows:
+        r.consecutive_misses += 1
+    misses = min(r.consecutive_misses for r in opp_rows)
+    last_seen = max(r.last_seen_at for r in opp_rows)
+    gone = misses >= MISSES_TO_CLOSE and now - last_seen >= interval
+    return "possibly_closed" if gone else "unchanged"
+
+
+_STATE_COUNT_KEYS = {"possibly_closed": "possibly_closed", "open": "confirmed_open"}
+
+
+async def _apply_states(
+    session, user_id: str, states: dict[str, str], counts: RunCounts
+) -> None:
+    for opportunity_id, state in states.items():
+        if state == "unchanged":
+            continue
+        result = await session.execute(
+            update(CareerOpportunities)
+            .where(
+                CareerOpportunities.user_id == user_id,
+                CareerOpportunities.pkid == opportunity_id,
+                CareerOpportunities.availability_state != state,
+            )
+            .values(availability_state=state)
+        )
+        if result.rowcount:
+            key = _STATE_COUNT_KEYS[state]
+            counts.extra[key] = counts.extra.get(key, 0) + 1
 
 
 def _backoff(failures: int) -> timedelta:
@@ -636,33 +651,45 @@ async def run_source(
         await session.commit()
 
     if source.provider == inbound_email.PROVIDER:
-        result = FeedResult(ok=True)
-        try:
-            await inbound_email.process(user, source, counts, transport=transport)
-        except Exception:
-            logger.exception("career forwarded email processing failed partway")
-            counts.extra["ingest_error"] = True
-        return await _finish_run(
-            user, source, source_id, token, run_id, counts, result, _now(),
-            parsed_ok=True, complete=False,
-        )  # fmt: skip
-
+        return await _run_email(
+            user, source, source_id, token, run_id, counts, transport
+        )
     if source.provider == WEB:
-        result, answer = await web_discovery.search(user, source)
-        if result.ok:
-            try:
-                await web_discovery.ingest(
-                    user, source, answer, counts, transport=transport
-                )
-            except Exception:
-                logger.exception("career web discovery ingest failed partway")
-                counts.extra["ingest_error"] = True
-        now = _now()
-        return await _finish_run(
-            user, source, source_id, token, run_id, counts, result, now,
-            parsed_ok=result.ok, complete=False,
-        )  # fmt: skip
+        return await _run_web(user, source, source_id, token, run_id, counts, transport)
+    return await _run_feed(user, source, source_id, token, run_id, counts, transport)
 
+
+async def _run_email(user, source, source_id, token, run_id, counts, transport):
+    result = FeedResult(ok=True)
+    try:
+        await inbound_email.process(user, source, counts, transport=transport)
+    except Exception:
+        logger.exception("career forwarded email processing failed partway")
+        counts.extra["ingest_error"] = True
+    return await _finish_run(
+        user, source, source_id, token, run_id, counts, result, _now(),
+        parsed_ok=True, complete=False,
+    )  # fmt: skip
+
+
+async def _run_web(user, source, source_id, token, run_id, counts, transport):
+    result, answer = await web_discovery.search(user, source)
+    if result.ok:
+        try:
+            await web_discovery.ingest(
+                user, source, answer, counts, transport=transport
+            )
+        except Exception:
+            logger.exception("career web discovery ingest failed partway")
+            counts.extra["ingest_error"] = True
+    now = _now()
+    return await _finish_run(
+        user, source, source_id, token, run_id, counts, result, now,
+        parsed_ok=result.ok, complete=False,
+    )  # fmt: skip
+
+
+async def _run_feed(user, source, source_id, token, run_id, counts, transport):
     adapter = ADAPTERS[source.provider]
     result = await fetch_feed(
         adapter.feed_url(source.board_key), adapter.allowed_hosts, transport=transport
@@ -691,59 +718,75 @@ async def run_source(
 SPEND_WAIT = timedelta(minutes=60)
 
 
+def _success_outcome(counts: RunCounts) -> RunOutcome:
+    if counts.parse_errors or counts.extra.get("ingest_error"):
+        return RunOutcome.PARTIAL
+    return RunOutcome.SUCCEEDED
+
+
+def _success_values(
+    source: CareerSearchSources, counts: RunCounts, now: datetime
+) -> dict:
+    return {
+        "status": "ok",
+        "last_error_code": None,
+        "consecutive_failures": 0,
+        "last_success_at": now,
+        "backoff_until": None,
+        # Forwarded email with messages still waiting: due again now.
+        "next_due_at": now
+        if counts.extra.get("more_pending")
+        else now + timedelta(minutes=source.interval_minutes),
+        # Caught up once a run took in everything that matched.
+        "baseline_done": source.baseline_done or counts.deferred == 0,
+    }
+
+
+def _rate_limit_wait(result) -> timedelta:
+    if result.retry_after_seconds:
+        return timedelta(seconds=min(result.retry_after_seconds, 86400))
+    return DEFAULT_RATE_LIMIT_WAIT
+
+
+def _failure_values(
+    source: CareerSearchSources, result, now: datetime
+) -> tuple[dict, int]:
+    """The source's new state after a failed run, and its failure count."""
+    failures = source.consecutive_failures + 1
+    if (result.error or "").startswith("spend_"):
+        values = {
+            "status": "waiting",
+            "backoff_until": now + SPEND_WAIT,
+        }
+        return values, source.consecutive_failures
+    if result.error in ("not_found", "auth", "unsafe_host", "client"):
+        # Retrying won't fix a wrong key or a private board: stop and say so.
+        values = {
+            "status": "auth" if result.error == "auth" else "invalid",
+            "enabled": False,
+        }
+    elif result.error == "rate_limited":
+        values = {
+            "status": "rate_limited",
+            "backoff_until": now + _rate_limit_wait(result),
+        }
+    else:
+        values = {"status": "error", "backoff_until": now + _backoff(failures)}
+    return values, failures
+
+
 async def _finish_run(
     user, source: CareerSearchSources, source_id: str, token: str, run_id: str,
     counts: RunCounts, result, now: datetime, *, parsed_ok: bool, complete: bool,
 ) -> tuple[RunOutcome, RunCounts]:  # fmt: skip
     """Records the run's outcome and releases the lease (fenced on its token)."""
     if parsed_ok:
-        outcome = (
-            RunOutcome.PARTIAL
-            if counts.parse_errors or counts.extra.get("ingest_error")
-            else RunOutcome.SUCCEEDED
-        )
-        source_values = {
-            "status": "ok",
-            "last_error_code": None,
-            "consecutive_failures": 0,
-            "last_success_at": now,
-            "backoff_until": None,
-            # Forwarded email with messages still waiting: due again now.
-            "next_due_at": now
-            if counts.extra.get("more_pending")
-            else now + timedelta(minutes=source.interval_minutes),
-            # Caught up once a run took in everything that matched.
-            "baseline_done": source.baseline_done or counts.deferred == 0,
-        }
+        outcome = _success_outcome(counts)
+        source_values = _success_values(source, counts, now)
         error = None
     else:
         outcome, complete, error = RunOutcome.FAILED, False, result.error
-        failures = source.consecutive_failures + 1
-        if (result.error or "").startswith("spend_"):
-            source_values = {
-                "status": "waiting",
-                "backoff_until": now + SPEND_WAIT,
-                "last_error_code": result.error,
-            }
-            failures = source.consecutive_failures
-        elif result.error in ("not_found", "auth", "unsafe_host", "client"):
-            # Retrying won't fix a wrong key or a private board: stop and say so.
-            source_values = {
-                "status": "auth" if result.error == "auth" else "invalid",
-                "enabled": False,
-            }
-        elif result.error == "rate_limited":
-            wait = (
-                timedelta(seconds=min(result.retry_after_seconds, 86400))
-                if result.retry_after_seconds
-                else DEFAULT_RATE_LIMIT_WAIT
-            )
-            source_values = {"status": "rate_limited", "backoff_until": now + wait}
-        else:
-            source_values = {
-                "status": "error",
-                "backoff_until": now + _backoff(failures),
-            }
+        source_values, failures = _failure_values(source, result, now)
         source_values |= {
             "last_error_code": result.error,
             "consecutive_failures": failures,

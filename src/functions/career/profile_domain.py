@@ -159,68 +159,18 @@ def profile_from_form(
     """
     known_ids = known_ids or {}
     basics = data.get("basics") or {}
-    leadership = data.get("leadership") or {}
     skills = data.get("skills") or {}
     taken: set[str] = set()
 
-    roles = []
-    for role in (data.get("employment") or {}).get("roles") or []:
-        facts = []
-        for fact in role.get("facts") or []:
-            fact_id = fact.get("fact_id")
-            if not (isinstance(fact_id, str) and FACT_ID_RE.match(fact_id)) or (
-                fact_id in taken
-            ):
-                fact_id = known_ids.get(_fact_key(role["employer"], fact["statement"]))
-            if fact_id is None or fact_id in taken:
-                fact_id = _new_fact_id(taken)
-            taken.add(fact_id)
-            facts.append(
-                CareerFact(
-                    id=fact_id,
-                    statement=fact["statement"],
-                    metric_value=fact.get("metric_value"),
-                    metric_unit=fact.get("metric_unit"),
-                    verification=fact.get("verification") or "unverified",
-                    source_ref=fact.get("source_ref"),
-                    notes=fact.get("notes"),
-                )
-            )
-        roles.append(
-            EmploymentRecord(
-                employer=role["employer"],
-                title=role["title"],
-                start=role["start"],
-                end=role.get("end"),
-                responsibilities=role.get("responsibilities"),
-                team_size=role.get("team_size"),
-                direct_reports=role.get("direct_reports"),
-                facts=tuple(facts),
-            )
-        )
-
-    budget = leadership.get("annual_budget")
+    roles = [
+        _role_from_form(role, taken, known_ids)
+        for role in (data.get("employment") or {}).get("roles") or []
+    ]
     return CareerProfileV1(
         professional_summary=basics.get("professional_summary"),
-        work_eligibility=WorkEligibility(
-            authorized_to_work=basics.get("authorized_to_work") or "unknown",
-            sponsorship_required=basics.get("sponsorship_required") or "unknown",
-            security_clearance=basics.get("security_clearance"),
-            note=basics.get("work_authorization_note"),
-        ),
+        work_eligibility=_eligibility_from_form(basics),
         employment=tuple(roles),
-        leadership=Leadership(
-            current_team_size=leadership.get("current_team_size"),
-            peak_org_size=leadership.get("peak_org_size"),
-            current_direct_reports=leadership.get("current_direct_reports"),
-            managers_reporting=leadership.get("managers_reporting"),
-            annual_budget_minor=None if budget is None else int(budget) * 100,
-            budget_currency=leadership.get("budget_currency") or "USD",
-            reporting_level=leadership.get("reporting_level"),
-            investment_authority=leadership.get("investment_authority"),
-            roadmap_ownership=leadership.get("roadmap_ownership"),
-            vendor_authority=leadership.get("vendor_authority"),
-        ),
+        leadership=_leadership_from_form(data.get("leadership") or {}),
         education=tuple(
             Education(**item)
             for item in (data.get("education") or {}).get("education") or []
@@ -232,6 +182,77 @@ def profile_from_form(
         industries=split_tags(skills.get("industries")),
         competencies=split_tags(skills.get("competencies")),
         projects=split_tags(skills.get("projects")),
+    )
+
+
+def _fact_from_form(
+    fact: dict[str, Any],
+    employer: str,
+    taken: set[str],
+    known_ids: dict[tuple[str, str], str],
+) -> CareerFact:
+    fact_id = fact.get("fact_id")
+    if not (isinstance(fact_id, str) and FACT_ID_RE.match(fact_id)) or (
+        fact_id in taken
+    ):
+        fact_id = known_ids.get(_fact_key(employer, fact["statement"]))
+    if fact_id is None or fact_id in taken:
+        fact_id = _new_fact_id(taken)
+    taken.add(fact_id)
+    return CareerFact(
+        id=fact_id,
+        statement=fact["statement"],
+        metric_value=fact.get("metric_value"),
+        metric_unit=fact.get("metric_unit"),
+        verification=fact.get("verification") or "unverified",
+        source_ref=fact.get("source_ref"),
+        notes=fact.get("notes"),
+    )
+
+
+def _role_from_form(
+    role: dict[str, Any],
+    taken: set[str],
+    known_ids: dict[tuple[str, str], str],
+) -> EmploymentRecord:
+    facts = [
+        _fact_from_form(fact, role["employer"], taken, known_ids)
+        for fact in role.get("facts") or []
+    ]
+    return EmploymentRecord(
+        employer=role["employer"],
+        title=role["title"],
+        start=role["start"],
+        end=role.get("end"),
+        responsibilities=role.get("responsibilities"),
+        team_size=role.get("team_size"),
+        direct_reports=role.get("direct_reports"),
+        facts=tuple(facts),
+    )
+
+
+def _eligibility_from_form(basics: dict[str, Any]) -> WorkEligibility:
+    return WorkEligibility(
+        authorized_to_work=basics.get("authorized_to_work") or "unknown",
+        sponsorship_required=basics.get("sponsorship_required") or "unknown",
+        security_clearance=basics.get("security_clearance"),
+        note=basics.get("work_authorization_note"),
+    )
+
+
+def _leadership_from_form(leadership: dict[str, Any]) -> Leadership:
+    budget = leadership.get("annual_budget")
+    return Leadership(
+        current_team_size=leadership.get("current_team_size"),
+        peak_org_size=leadership.get("peak_org_size"),
+        current_direct_reports=leadership.get("current_direct_reports"),
+        managers_reporting=leadership.get("managers_reporting"),
+        annual_budget_minor=None if budget is None else int(budget) * 100,
+        budget_currency=leadership.get("budget_currency") or "USD",
+        reporting_level=leadership.get("reporting_level"),
+        investment_authority=leadership.get("investment_authority"),
+        roadmap_ownership=leadership.get("roadmap_ownership"),
+        vendor_authority=leadership.get("vendor_authority"),
     )
 
 

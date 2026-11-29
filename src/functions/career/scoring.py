@@ -81,6 +81,68 @@ class EligibilityResult:
     deprioritized: bool = False
 
 
+# work-authorization requirement -> (profile field, value that is a barrier,
+# barrier message, message when that field is unknown)
+_AUTH_RULES = {
+    "sponsorship_not_offered": (
+        "sponsorship_required",
+        "yes",
+        "Sponsorship is needed and not offered.",
+        "Sponsorship is not offered; check your eligibility.",
+    ),
+    "ordinary_authorization_required": (
+        "authorized_to_work",
+        "no",
+        "Work authorization is required.",
+        "Work authorization is required; check your eligibility.",
+    ),
+}
+
+
+def _degree_findings(
+    education, policy: SearchPolicyV1, barriers: list[str], review: list[str]
+) -> bool:
+    """Adds degree findings; returns whether the job is deprioritized."""
+    rule_name = _DEGREE_RULE.get(education.classification)
+    if not rule_name or education.candidate_meets == "met":
+        if education.classification == "ambiguous":
+            review.append("The degree requirement is unclear.")
+        return False
+    action = getattr(policy.degrees, rule_name)
+    if action == "exclude":
+        barriers.append("A degree requirement your policy excludes.")
+    elif action == "deprioritize":
+        review.append("A degree requirement your policy deprioritizes.")
+        return True
+    elif action == "review" or (
+        action == "proceed_if_experience_matches"
+        and education.candidate_meets == "not_met"
+    ):
+        review.append("Check the degree requirement.")
+    return False
+
+
+def _authorization_findings(
+    work: str, facts, barriers: list[str], review: list[str]
+) -> None:
+    rule = _AUTH_RULES.get(work)
+    if rule:
+        field_name, barrier_value, barrier_msg, unknown_msg = rule
+        answer = getattr(facts, field_name)
+        if answer == barrier_value:
+            barriers.append(barrier_msg)
+        elif answer == "unknown":
+            review.append(unknown_msg)
+    elif work == "citizenship_required":
+        # Citizenship is deliberately not stored (profile_import.py).
+        review.append("Citizenship is required; check your eligibility.")
+    elif work == "clearance_required":
+        if not facts.security_clearance:
+            review.append("A security clearance is required.")
+    elif work == "ambiguous":
+        review.append("The work authorization requirement is unclear.")
+
+
 def eligibility(
     output: QualificationOutput,
     profile: CareerProfileV1,
@@ -97,7 +159,6 @@ def eligibility(
     """
     barriers: list[str] = []
     review: list[str] = []
-    deprioritized = False
 
     if company:
         excluded = {normalize_company(name) for name in policy.roles.excluded_employers}
@@ -109,45 +170,16 @@ def eligibility(
     ):
         barriers.append(f"Work mode is {remote_mode}, which your policy rules out.")
 
-    education = output.job_requirements.education
-    rule_name = _DEGREE_RULE.get(education.classification)
-    if rule_name and education.candidate_meets != "met":
-        action = getattr(policy.degrees, rule_name)
-        if action == "exclude":
-            barriers.append("A degree requirement your policy excludes.")
-        elif action == "deprioritize":
-            deprioritized = True
-            review.append("A degree requirement your policy deprioritizes.")
-        elif action == "review" or (
-            action == "proceed_if_experience_matches"
-            and education.candidate_meets == "not_met"
-        ):
-            review.append("Check the degree requirement.")
-    elif education.classification == "ambiguous":
-        review.append("The degree requirement is unclear.")
+    requirements = output.job_requirements
+    deprioritized = _degree_findings(requirements.education, policy, barriers, review)
+    _authorization_findings(
+        requirements.work_authorization.requirement,
+        profile.work_eligibility,
+        barriers,
+        review,
+    )
 
-    work = output.job_requirements.work_authorization.requirement
-    eligibility_facts = profile.work_eligibility
-    if work == "sponsorship_not_offered":
-        if eligibility_facts.sponsorship_required == "yes":
-            barriers.append("Sponsorship is needed and not offered.")
-        elif eligibility_facts.sponsorship_required == "unknown":
-            review.append("Sponsorship is not offered; check your eligibility.")
-    elif work == "ordinary_authorization_required":
-        if eligibility_facts.authorized_to_work == "no":
-            barriers.append("Work authorization is required.")
-        elif eligibility_facts.authorized_to_work == "unknown":
-            review.append("Work authorization is required; check your eligibility.")
-    elif work == "citizenship_required":
-        # Citizenship is deliberately not stored (profile_import.py).
-        review.append("Citizenship is required; check your eligibility.")
-    elif work == "clearance_required":
-        if not eligibility_facts.security_clearance:
-            review.append("A security clearance is required.")
-    elif work == "ambiguous":
-        review.append("The work authorization requirement is unclear.")
-
-    for item in output.job_requirements.mandatory_requirements:
+    for item in requirements.mandatory_requirements:
         if item.match == "not_met":
             review.append(f"Requirement possibly not met: {item.requirement[:120]}")
 

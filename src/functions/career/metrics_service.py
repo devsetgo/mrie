@@ -214,12 +214,21 @@ class Metrics:
 # --- loading ---------------------------------------------------------------------
 
 
-async def compute(user_id: str, days: int = DEFAULT_WINDOW) -> Metrics:
-    if days not in WINDOWS:
-        days = DEFAULT_WINDOW
-    now = _now()
-    since = now - timedelta(days=days) if days else None
+@dataclass(frozen=True)
+class _Rows:
+    """What the queries returned for one user, before anything is counted."""
 
+    opportunities: list
+    assessments: list
+    applications: list
+    events: list
+    identity_rows: list
+    sources: list
+    runs: list
+    usage: list
+
+
+async def _load(user_id: str, since: datetime | None) -> _Rows:
     async with async_db.get_db_session() as session:
         opp_query = Select(
             CareerOpportunities.pkid,
@@ -305,74 +314,98 @@ async def compute(user_id: str, days: int = DEFAULT_WINDOW) -> Metrics:
             usage_query = usage_query.where(CareerUsageLedger.reserved_at >= since)
         runs = (await session.execute(run_query)).all()
         usage = (await session.execute(usage_query)).all()
+    return _Rows(
+        opportunities,
+        assessments,
+        applications,
+        events,
+        identity_rows,
+        sources,
+        runs,
+        usage,
+    )
 
-    def in_window(moment: datetime | None) -> bool:
-        return moment is not None and (since is None or moment >= since)
 
-    # Latest assessment per opportunity decides its tier.
+# --- counting --------------------------------------------------------------------
+
+
+def _in_window(moment: datetime | None, since: datetime | None) -> bool:
+    return moment is not None and (since is None or moment >= since)
+
+
+def _latest_tiers(assessments: list) -> dict[str, tuple[datetime, str]]:
+    """Latest assessment per opportunity decides its tier."""
     latest: dict[str, tuple[datetime, str]] = {}
     for opp_id, created, priority in assessments:
         if opp_id not in latest or created > latest[opp_id][0]:
             latest[opp_id] = (created, priority)
+    return latest
 
-    # Stage history per application, from the encrypted stage events.
+
+def _event_stage(event_type: str, details) -> str | None:
+    if event_type == "interview":
+        return "interviewing"
+    try:
+        return json.loads(decrypt_text(details)).get("to") if details else None
+    except DecryptionError, ValueError, AttributeError:
+        return None  # undecryptable or bad JSON: no history from it
+
+
+def _stage_history(events: list) -> dict[str, list[tuple[str, datetime]]]:
+    """Stage history per application, from the encrypted stage events."""
     history: dict[str, list[tuple[str, datetime]]] = {}
     for app_id, event_type, event_at, details in events:
-        if event_type == "interview":
-            stage = "interviewing"
-        else:
-            try:
-                stage = json.loads(decrypt_text(details)).get("to") if details else None
-            except DecryptionError, ValueError, AttributeError:
-                stage = None  # undecryptable or bad JSON: no history from it
+        stage = _event_stage(event_type, details)
         if stage:
             history.setdefault(app_id, []).append((stage, event_at))
+    return history
 
-    apps_by_opp: dict[str, list] = {}
-    for app in applications:
-        apps_by_opp.setdefault(app.opportunity_id, []).append(app)
 
-    def reached(app) -> set[str]:
-        return stages_reached(app.stage, [s for s, _ in history.get(app.pkid, [])])
+def _reached(app, history: dict[str, list[tuple[str, datetime]]]) -> set[str]:
+    return stages_reached(app.stage, [s for s, _ in history.get(app.pkid, [])])
 
-    # --- funnel: unique opportunities first seen in the window -----------------
-    cohort = [o for o in opportunities if in_window(o.first_seen_at)]
+
+def _opportunity_flags(opp, submitted: list, stages: set[str], latest: dict) -> dict:
+    tier = latest.get(opp.pkid, (None, None))[1]
+    return {
+        "discovered": True,
+        "assessed": opp.pkid in latest,
+        "high": tier in HIGH_TIERS,
+        "shortlisted": opp.review_state == "shortlisted" or bool(submitted),
+        "applied": bool(submitted),
+        "responded": bool(stages & RESPONSE_STAGES),
+        "interview": bool(stages & INTERVIEW_STAGES),
+        "offer": bool(stages & OFFER_STAGES),
+    }
+
+
+def _funnel(
+    cohort: list, apps_by_opp: dict[str, list], latest: dict, history: dict
+) -> tuple[list[tuple[str, str, int]], set[str], set[str]]:
+    """Funnel counts, plus the ids that reached "high" and "applied"."""
     steps = Counter()
     high_ids: set[str] = set()
     applied_ids: set[str] = set()
     for opp in cohort:
         submitted = [a for a in apps_by_opp.get(opp.pkid, []) if a.submitted_at]
-        stages = set().union(*(reached(a) for a in submitted)) if submitted else set()
-        tier = latest.get(opp.pkid, (None, None))[1]
-        flags = {
-            "discovered": True,
-            "assessed": opp.pkid in latest,
-            "high": tier in HIGH_TIERS,
-            "shortlisted": opp.review_state == "shortlisted" or bool(submitted),
-            "applied": bool(submitted),
-            "responded": bool(stages & RESPONSE_STAGES),
-            "interview": bool(stages & INTERVIEW_STAGES),
-            "offer": bool(stages & OFFER_STAGES),
-        }
+        stages = set().union(*(_reached(a, history) for a in submitted))
+        flags = _opportunity_flags(opp, submitted, stages, latest)
         steps.update(k for k, on in flags.items() if on)
         if flags["high"]:
             high_ids.add(opp.pkid)
         if flags["applied"]:
             applied_ids.add(opp.pkid)
     funnel = [(key, label, steps[key]) for key, label in FUNNEL_STEPS]
+    return funnel, high_ids, applied_ids
 
-    # --- conversion and timings: attempts submitted in the window --------------
-    first_seen = {o.pkid: o.first_seen_at for o in opportunities}
-    attempts = [a for a in applications if in_window(a.submitted_at)]
-    responded = [a for a in attempts if reached(a) & RESPONSE_STAGES]
-    interviewed = [a for a in attempts if reached(a) & INTERVIEW_STAGES]
-    referrals = [a for a in attempts if a.channel == "referral"]
 
-    def first_response_at(app) -> datetime | None:
-        times = [t for s, t in history.get(app.pkid, []) if s in RESPONSE_STAGES]
-        return min(times) if times else None
+def _first_response_at(app, history: dict) -> datetime | None:
+    times = [t for s, t in history.get(app.pkid, []) if s in RESPONSE_STAGES]
+    return min(times) if times else None
 
-    # Discovery to application: the first submitted attempt per job only.
+
+def _earliest_submitted(attempts: list) -> dict[str, datetime]:
+    """Discovery to application: the first submitted attempt per job only."""
     earliest: dict[str, datetime] = {}
     for a in attempts:
         if (
@@ -380,10 +413,47 @@ async def compute(user_id: str, days: int = DEFAULT_WINDOW) -> Metrics:
             or a.submitted_at < earliest[a.opportunity_id]
         ):
             earliest[a.opportunity_id] = a.submitted_at
+    return earliest
 
+
+def _conversion(rows: _Rows, cohort: list, history: dict, since) -> dict:
+    """Conversion and timings: attempts submitted in the window."""
+    first_seen = {o.pkid: o.first_seen_at for o in rows.opportunities}
+    attempts = [a for a in rows.applications if _in_window(a.submitted_at, since)]
+    responded = [a for a in attempts if _reached(a, history) & RESPONSE_STAGES]
+    interviewed = [a for a in attempts if _reached(a, history) & INTERVIEW_STAGES]
+    referrals = [a for a in attempts if a.channel == "referral"]
+    earliest = _earliest_submitted(attempts)
     reliable = [o for o in cohort if o.posted_date_source == "posting"]
+    return {
+        "applications": len(attempts),
+        "applied_jobs": len({a.opportunity_id for a in attempts}),
+        "response_rate": Rate(len(responded), len(attempts)),
+        "interview_rate": Rate(len(interviewed), len(attempts)),
+        "referral_interview_rate": Rate(
+            len([a for a in referrals if _reached(a, history) & INTERVIEW_STAGES]),
+            len(referrals),
+        ),
+        "rejected": sum(1 for a in attempts if "rejected" in _reached(a, history)),
+        "no_response": sum(1 for a in attempts if a.stage == "no_response"),
+        "awaiting": sum(1 for a in attempts if a.stage == "submitted"),
+        "discovery_to_application": spread(
+            [(first_seen.get(opp_id), at) for opp_id, at in earliest.items()]
+        ),
+        "application_to_response": spread(
+            [(a.submitted_at, _first_response_at(a, history)) for a in responded]
+        ),
+        "posting_to_discovery": spread(
+            [(o.posted_at, o.first_seen_at) for o in reliable]
+        ),
+        "posted_date_coverage": Rate(len(reliable), len(cohort)),
+    }
 
-    # --- sources ---------------------------------------------------------------
+
+def _identity_maps(
+    identity_rows: list, cohort_ids: set[str]
+) -> tuple[dict[str | None, set[str]], dict[str | None, set[str]]]:
+    """(opportunities each source found first, opportunities each listed)."""
     first_row: dict[str, tuple[datetime, str | None]] = {}
     listed_by: dict[str | None, set[str]] = {}
     for opp_id, discovered_at, source_id in identity_rows:
@@ -392,56 +462,77 @@ async def compute(user_id: str, days: int = DEFAULT_WINDOW) -> Metrics:
             first_row[opp_id] = (discovered_at, source_id)
         if source_id is not None:
             listed_by.setdefault(source_id, set()).add(opp_id)
-    cohort_ids = {o.pkid for o in cohort}
     found_first: dict[str | None, set[str]] = {}
     for opp_id in cohort_ids:
         source_id = first_row.get(opp_id, (None, None))[1]
         found_first.setdefault(source_id, set()).add(opp_id)
+    return found_first, listed_by
+
+
+def _run_totals(source_runs: list) -> Counter:
+    totals = Counter()
+    for run in source_runs:
+        counts = run.counts_json if isinstance(run.counts_json, dict) else {}
+        for key in ("fetched", "new", "parse_errors", "deferred"):
+            value = counts.get(key)
+            totals[key] += value if isinstance(value, int) else 0
+    return totals
+
+
+def _source_metrics(
+    s, source_runs: list, mine: set[str], listed: set[str], tiers: tuple, now
+) -> SourceMetrics:
+    high_ids, applied_ids = tiers
+    totals = _run_totals(source_runs)
+    interval = timedelta(minutes=s.interval_minutes * STALE_INTERVALS)
+    last_ok = s.last_success_at
+    adapter = ADAPTERS.get(s.provider)
+    return SourceMetrics(
+        label=f"{s.company_name} ({adapter.label if adapter else 'Web search'})",
+        provider=s.provider,
+        first_source=len(mine),
+        listed=len(listed),
+        high=len(mine & high_ids),
+        applied=len(mine & applied_ids),
+        runs=Counter(r.outcome for r in source_runs),
+        run_time=spread(
+            [(r.started_at, r.ended_at) for r in source_runs if r.outcome != "running"]
+        ),
+        fetched=totals["fetched"],
+        new=totals["new"],
+        parse_errors=totals["parse_errors"],
+        deferred=totals["deferred"],
+        last_success_at=last_ok,
+        enabled=bool(s.enabled),
+        stale=bool(s.enabled)
+        and (last_ok is None or now - last_ok > interval)
+        and s.date_created < now - interval,
+    )
+
+
+def _source_rows(
+    rows: _Rows, cohort: list, high_ids: set[str], applied_ids: set[str], now
+) -> list[SourceMetrics]:
+    cohort_ids = {o.pkid for o in cohort}
+    found_first, listed_by = _identity_maps(rows.identity_rows, cohort_ids)
 
     runs_by_source: dict[str, list] = {}
-    for run in runs:
+    for run in rows.runs:
         runs_by_source.setdefault(run.source_id, []).append(run)
 
-    source_rows = []
-    for s in sorted(sources, key=lambda s: (s.company_name.lower(), s.provider)):
-        mine = found_first.get(s.pkid, set())
-        source_runs = runs_by_source.get(s.pkid, [])
-        totals = Counter()
-        for run in source_runs:
-            counts = run.counts_json if isinstance(run.counts_json, dict) else {}
-            for key in ("fetched", "new", "parse_errors", "deferred"):
-                value = counts.get(key)
-                totals[key] += value if isinstance(value, int) else 0
-        interval = timedelta(minutes=s.interval_minutes * STALE_INTERVALS)
-        last_ok = s.last_success_at
-        adapter = ADAPTERS.get(s.provider)
-        source_rows.append(
-            SourceMetrics(
-                label=f"{s.company_name} ({adapter.label if adapter else 'Web search'})",
-                provider=s.provider,
-                first_source=len(mine),
-                listed=len(listed_by.get(s.pkid, set()) & cohort_ids),
-                high=len(mine & high_ids),
-                applied=len(mine & applied_ids),
-                runs=Counter(r.outcome for r in source_runs),
-                run_time=spread(
-                    [
-                        (r.started_at, r.ended_at)
-                        for r in source_runs
-                        if r.outcome != "running"
-                    ]
-                ),
-                fetched=totals["fetched"],
-                new=totals["new"],
-                parse_errors=totals["parse_errors"],
-                deferred=totals["deferred"],
-                last_success_at=last_ok,
-                enabled=bool(s.enabled),
-                stale=bool(s.enabled)
-                and (last_ok is None or now - last_ok > interval)
-                and s.date_created < now - interval,
-            )
+    source_rows = [
+        _source_metrics(
+            s,
+            runs_by_source.get(s.pkid, []),
+            found_first.get(s.pkid, set()),
+            listed_by.get(s.pkid, set()) & cohort_ids,
+            (high_ids, applied_ids),
+            now,
         )
+        for s in sorted(
+            rows.sources, key=lambda s: (s.company_name.lower(), s.provider)
+        )
+    ]
     # Jobs whose first row has no feed: pasted by hand, or from a removed feed.
     manual = found_first.get(None, set())
     if manual:
@@ -455,41 +546,45 @@ async def compute(user_id: str, days: int = DEFAULT_WINDOW) -> Metrics:
                 applied=len(manual & applied_ids),
             )
         )
+    return source_rows
 
-    # --- usage -----------------------------------------------------------------
+
+def _usage_rows(usage: list) -> list[UsageRow]:
     usage_totals: dict[tuple[str, str], list[int]] = {}
     for operation, model, actual, reserved in usage:
         entry = usage_totals.setdefault((operation, model), [0, 0])
         entry[0] += 1
         entry[1] += actual if actual is not None else reserved
-    usage_rows = [
+    return [
         UsageRow(op, model, calls, micros)
         for (op, model), (calls, micros) in sorted(usage_totals.items())
     ]
 
+
+async def compute(user_id: str, days: int = DEFAULT_WINDOW) -> Metrics:
+    if days not in WINDOWS:
+        days = DEFAULT_WINDOW
+    now = _now()
+    since = now - timedelta(days=days) if days else None
+    rows = await _load(user_id, since)
+
+    latest = _latest_tiers(rows.assessments)
+    history = _stage_history(rows.events)
+    apps_by_opp: dict[str, list] = {}
+    for app in rows.applications:
+        apps_by_opp.setdefault(app.opportunity_id, []).append(app)
+
+    # Funnel: unique opportunities first seen in the window.
+    cohort = [o for o in rows.opportunities if _in_window(o.first_seen_at, since)]
+    funnel, high_ids, applied_ids = _funnel(cohort, apps_by_opp, latest, history)
+
+    usage_rows = _usage_rows(rows.usage)
     return Metrics(
         days=days,
         since=since,
         funnel=funnel,
-        applications=len(attempts),
-        applied_jobs=len({a.opportunity_id for a in attempts}),
-        response_rate=Rate(len(responded), len(attempts)),
-        interview_rate=Rate(len(interviewed), len(attempts)),
-        referral_interview_rate=Rate(
-            len([a for a in referrals if reached(a) & INTERVIEW_STAGES]), len(referrals)
-        ),
-        rejected=sum(1 for a in attempts if "rejected" in reached(a)),
-        no_response=sum(1 for a in attempts if a.stage == "no_response"),
-        awaiting=sum(1 for a in attempts if a.stage == "submitted"),
-        discovery_to_application=spread(
-            [(first_seen.get(opp_id), at) for opp_id, at in earliest.items()]
-        ),
-        application_to_response=spread(
-            [(a.submitted_at, first_response_at(a)) for a in responded]
-        ),
-        posting_to_discovery=spread([(o.posted_at, o.first_seen_at) for o in reliable]),
-        posted_date_coverage=Rate(len(reliable), len(cohort)),
-        sources=source_rows,
+        sources=_source_rows(rows, cohort, high_ids, applied_ids, now),
         usage=usage_rows,
         usage_micros=sum(r.micros for r in usage_rows),
+        **_conversion(rows, cohort, history, since),
     )

@@ -127,6 +127,19 @@ def _get(obj: Any, name: str, default: Any = None) -> Any:
     return getattr(obj, name, default)
 
 
+def _citations(item: Any):
+    """The (url, title) of each url_citation annotation in a message item."""
+    for part in _get(item, "content", None) or []:
+        for note in _get(part, "annotations", None) or []:
+            if _get(note, "type") != "url_citation":
+                continue
+            url = _get(note, "url")
+            if not isinstance(url, str):
+                continue
+            title = _get(note, "title")
+            yield url, (title[:300] if isinstance(title, str) else "")
+
+
 def read_response(response: Any) -> SearchAnswer:
     """
     The cited URLs (in order, once each), the number of search calls and
@@ -140,17 +153,10 @@ def read_response(response: Any) -> SearchAnswer:
         if kind == "web_search_call":
             answer.search_calls += 1
         elif kind == "message":
-            for part in _get(item, "content", None) or []:
-                for note in _get(part, "annotations", None) or []:
-                    if _get(note, "type") != "url_citation":
-                        continue
-                    url = _get(note, "url")
-                    if isinstance(url, str) and url not in seen:
-                        seen.add(url)
-                        title = _get(note, "title")
-                        answer.citations.append(
-                            (url, title[:300] if isinstance(title, str) else "")
-                        )
+            for url, title in _citations(item):
+                if url not in seen:
+                    seen.add(url)
+                    answer.citations.append((url, title))
     usage = _get(response, "usage")
     answer.input_tokens = _get(usage, "input_tokens", 0) or 0
     answer.output_tokens = _get(usage, "output_tokens", 0) or 0

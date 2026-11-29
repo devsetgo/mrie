@@ -65,6 +65,55 @@ def _classify(status: int) -> str:
     return "server" if status >= 500 else "client"
 
 
+async def _read_body(response: httpx.Response, max_bytes: int) -> FeedResult:
+    """The final (non-redirect) response: error status, size cap, JSON."""
+    if response.status_code >= 400:
+        return FeedResult(
+            ok=False,
+            status=response.status_code,
+            error=_classify(response.status_code),
+            retry_after_seconds=_retry_after(response.headers.get("retry-after")),
+        )
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body.extend(chunk)
+        if len(body) > max_bytes:
+            return FeedResult(ok=False, status=response.status_code, error="too_large")
+    try:
+        data = json.loads(bytes(body))
+    except ValueError:
+        return FeedResult(ok=False, status=response.status_code, error="bad_json")
+    return FeedResult(ok=True, data=data, status=response.status_code)
+
+
+async def _hop(
+    client: httpx.AsyncClient,
+    current: str,
+    allowed_hosts: frozenset[str],
+    max_bytes: int,
+) -> FeedResult | str:
+    """
+    One request. A FeedResult ends the fetch; a str is the redirect target to
+    follow next. The host and address checks run on every hop.
+    """
+    parsed = httpx.URL(current)
+    if parsed.scheme != "https" or parsed.host not in allowed_hosts:
+        return FeedResult(ok=False, error="unsafe_host")
+    ip = await anyio.to_thread.run_sync(resolve_public_ip, current)
+    if ip is None:
+        return FeedResult(ok=False, error="unsafe_host")
+    request_url, headers, extensions = pinned_request(current, ip)
+    async with client.stream(
+        "GET", request_url, headers=headers, extensions=extensions
+    ) as response:
+        if not response.is_redirect:
+            return await _read_body(response, max_bytes)
+        location = response.headers.get("location")
+        if not location:
+            return FeedResult(ok=False, status=response.status_code, error="server")
+        return str(httpx.URL(current).join(location))
+
+
 async def fetch_feed(
     url: str,
     allowed_hosts: frozenset[str],
@@ -79,48 +128,11 @@ async def fetch_feed(
             follow_redirects=False,
             transport=transport,
         ) as client:
-            for _hop in range(MAX_REDIRECTS + 1):
-                parsed = httpx.URL(current)
-                if parsed.scheme != "https" or parsed.host not in allowed_hosts:
-                    return FeedResult(ok=False, error="unsafe_host")
-                ip = await anyio.to_thread.run_sync(resolve_public_ip, current)
-                if ip is None:
-                    return FeedResult(ok=False, error="unsafe_host")
-                request_url, headers, extensions = pinned_request(current, ip)
-                async with client.stream(
-                    "GET", request_url, headers=headers, extensions=extensions
-                ) as response:
-                    if response.is_redirect:
-                        location = response.headers.get("location")
-                        if not location:
-                            return FeedResult(
-                                ok=False, status=response.status_code, error="server"
-                            )
-                        current = str(httpx.URL(current).join(location))
-                        continue
-                    if response.status_code >= 400:
-                        return FeedResult(
-                            ok=False,
-                            status=response.status_code,
-                            error=_classify(response.status_code),
-                            retry_after_seconds=_retry_after(
-                                response.headers.get("retry-after")
-                            ),
-                        )
-                    body = bytearray()
-                    async for chunk in response.aiter_bytes():
-                        body.extend(chunk)
-                        if len(body) > max_bytes:
-                            return FeedResult(
-                                ok=False, status=response.status_code, error="too_large"
-                            )
-                    try:
-                        data = json.loads(bytes(body))
-                    except ValueError:
-                        return FeedResult(
-                            ok=False, status=response.status_code, error="bad_json"
-                        )
-                    return FeedResult(ok=True, data=data, status=response.status_code)
+            for _hop_number in range(MAX_REDIRECTS + 1):
+                result = await _hop(client, current, allowed_hosts, max_bytes)
+                if isinstance(result, FeedResult):
+                    return result
+                current = result
             return FeedResult(ok=False, error="server")
     except httpx.HTTPError:
         return FeedResult(ok=False, error="network")

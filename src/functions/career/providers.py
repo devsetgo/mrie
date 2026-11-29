@@ -103,40 +103,37 @@ class Greenhouse:
             return feed
         for raw in jobs:
             try:
-                job_id = raw["id"]
-                title = str(raw["title"]).strip()
-                if not title or not str(job_id).isdigit():
-                    raise ValueError(MISSING_FIELDS)
-                location = raw.get("location") or {}
-                content = raw.get("content") or ""
-                # The feed HTML-escapes the description's HTML.
-                paragraphs = (
-                    html_to_paragraphs(html.unescape(content)) if content else []
-                )
-                feed.jobs.append(
-                    FeedJob(
-                        external_id=str(job_id),
-                        title=title[:300],
-                        url=raw.get("absolute_url")
-                        if isinstance(raw.get("absolute_url"), str)
-                        else None,
-                        location=(location.get("name") or None)
-                        if isinstance(location, dict)
-                        else None,
-                        requisition_id=(
-                            str(raw["requisition_id"])[:100]
-                            if raw.get("requisition_id")
-                            else None
-                        ),
-                        # first_published is the publication date; updated_at is not (AC-13).
-                        posted_at=_iso(raw.get("first_published")),
-                        paragraphs=tuple(paragraphs),
-                    )
-                )
+                feed.jobs.append(self._job(raw))
             except KeyError, TypeError, ValueError:
                 # Quarantine the record, keep the feed (spec 8.5).
                 feed.parse_errors += 1
         return feed
+
+    def _job(self, raw: Any) -> FeedJob:
+        job_id = raw["id"]
+        title = str(raw["title"]).strip()
+        if not title or not str(job_id).isdigit():
+            raise ValueError(MISSING_FIELDS)
+        location = raw.get("location") or {}
+        content = raw.get("content") or ""
+        # The feed HTML-escapes the description's HTML.
+        paragraphs = html_to_paragraphs(html.unescape(content)) if content else []
+        return FeedJob(
+            external_id=str(job_id),
+            title=title[:300],
+            url=raw.get("absolute_url")
+            if isinstance(raw.get("absolute_url"), str)
+            else None,
+            location=(location.get("name") or None)
+            if isinstance(location, dict)
+            else None,
+            requisition_id=(
+                str(raw["requisition_id"])[:100] if raw.get("requisition_id") else None
+            ),
+            # first_published is the publication date; updated_at is not (AC-13).
+            posted_at=_iso(raw.get("first_published")),
+            paragraphs=tuple(paragraphs),
+        )
 
 
 _SITE_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -185,42 +182,42 @@ class Lever:
             return feed
         for raw in data:
             try:
-                job_id, title = str(raw["id"]), str(raw["text"]).strip()
-                if not job_id or not title:
-                    raise ValueError(MISSING_FIELDS)
-                categories = raw.get("categories") or {}
-                parts = [raw.get("description") or ""]
-                for block in raw.get("lists") or []:
-                    if isinstance(block, dict):
-                        parts.append(
-                            f"<h3>{html.escape(str(block.get('text') or ''))}</h3>"
-                        )
-                        parts.append(block.get("content") or "")
-                parts.append(raw.get("additional") or "")
-                paragraphs = html_to_paragraphs(
-                    "".join(p for p in parts if isinstance(p, str))
-                )
-                feed.jobs.append(
-                    FeedJob(
-                        external_id=job_id,
-                        title=title[:300],
-                        url=raw.get("hostedUrl")
-                        if isinstance(raw.get("hostedUrl"), str)
-                        else None,
-                        location=(categories.get("location") or None)
-                        if isinstance(categories, dict)
-                        else None,
-                        requisition_id=None,
-                        # createdAt is when the posting was made in Lever, not
-                        # published: not a publication date (AC-13).
-                        posted_at=None,
-                        paragraphs=tuple(paragraphs),
-                        work_mode=_work_mode(raw.get("workplaceType")),
-                    )
-                )
+                feed.jobs.append(self._job(raw))
             except KeyError, TypeError, ValueError:
                 feed.parse_errors += 1
         return feed
+
+    @staticmethod
+    def _description(raw: Any) -> list[str]:
+        """The posting's description, its lists and the closing text, as paragraphs."""
+        parts = [raw.get("description") or ""]
+        for block in raw.get("lists") or []:
+            if isinstance(block, dict):
+                parts.append(f"<h3>{html.escape(str(block.get('text') or ''))}</h3>")
+                parts.append(block.get("content") or "")
+        parts.append(raw.get("additional") or "")
+        return html_to_paragraphs("".join(p for p in parts if isinstance(p, str)))
+
+    def _job(self, raw: Any) -> FeedJob:
+        job_id, title = str(raw["id"]), str(raw["text"]).strip()
+        if not job_id or not title:
+            raise ValueError(MISSING_FIELDS)
+        categories = raw.get("categories") or {}
+        paragraphs = self._description(raw)
+        return FeedJob(
+            external_id=job_id,
+            title=title[:300],
+            url=raw.get("hostedUrl") if isinstance(raw.get("hostedUrl"), str) else None,
+            location=(categories.get("location") or None)
+            if isinstance(categories, dict)
+            else None,
+            requisition_id=None,
+            # createdAt is when the posting was made in Lever, not
+            # published: not a publication date (AC-13).
+            posted_at=None,
+            paragraphs=tuple(paragraphs),
+            work_mode=_work_mode(raw.get("workplaceType")),
+        )
 
 
 class Ashby:
@@ -248,36 +245,34 @@ class Ashby:
             return feed
         for raw in jobs:
             try:
-                job_id, title = str(raw["id"]), str(raw["title"]).strip()
-                if not job_id or not title:
-                    raise ValueError(MISSING_FIELDS)
-                if raw.get("isListed") is False:
-                    continue  # unlisted on the employer's own board: not a public job
-                mode = _work_mode(raw.get("workplaceType"))
-                if mode == "unknown" and raw.get("isRemote") is True:
-                    mode = "remote"
-                description = raw.get("descriptionHtml") or ""
-                feed.jobs.append(
-                    FeedJob(
-                        external_id=job_id,
-                        title=title[:300],
-                        url=raw.get("jobUrl")
-                        if isinstance(raw.get("jobUrl"), str)
-                        else None,
-                        location=(
-                            str(raw["location"])[:300] if raw.get("location") else None
-                        ),
-                        requisition_id=None,
-                        posted_at=_iso(raw.get("publishedAt")),
-                        paragraphs=tuple(html_to_paragraphs(description))
-                        if description
-                        else (),
-                        work_mode=mode,
-                    )
-                )
+                job = self._job(raw)
             except KeyError, TypeError, ValueError:
                 feed.parse_errors += 1
+                continue
+            if job is not None:  # None: unlisted, skipped without counting an error
+                feed.jobs.append(job)
         return feed
+
+    def _job(self, raw: Any) -> FeedJob | None:
+        job_id, title = str(raw["id"]), str(raw["title"]).strip()
+        if not job_id or not title:
+            raise ValueError(MISSING_FIELDS)
+        if raw.get("isListed") is False:
+            return None  # unlisted on the employer's own board: not a public job
+        mode = _work_mode(raw.get("workplaceType"))
+        if mode == "unknown" and raw.get("isRemote") is True:
+            mode = "remote"
+        description = raw.get("descriptionHtml") or ""
+        return FeedJob(
+            external_id=job_id,
+            title=title[:300],
+            url=raw.get("jobUrl") if isinstance(raw.get("jobUrl"), str) else None,
+            location=(str(raw["location"])[:300] if raw.get("location") else None),
+            requisition_id=None,
+            posted_at=_iso(raw.get("publishedAt")),
+            paragraphs=tuple(html_to_paragraphs(description)) if description else (),
+            work_mode=mode,
+        )
 
 
 ADAPTERS: dict[str, Adapter] = {
