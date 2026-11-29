@@ -96,6 +96,10 @@ from ..settings import settings
 
 router = APIRouter()
 DOCUMENT_IMPORT_TEMPLATE = "document_import.html"
+# OpenAPI responses for routes that 404 (another user's or a missing id is
+# a 404, never a 403) or reject an unknown action with a 400.
+NOT_FOUND = {404: {"description": "Not found, or not this user's"}}
+NOT_FOUND_OR_BAD = NOT_FOUND | {400: {"description": "Unknown action or value"}}
 require_career = require_module("career")
 # Every career POST: the module/access check first, then CSRF. In the other
 # order a POST without a token would get "403 invalid form" while the module
@@ -553,7 +557,7 @@ async def _owned_resume(career_user: ModuleUser, resume_id: str):
     return resume
 
 
-@router.get("/resumes/{resume_id}", response_class=HTMLResponse)
+@router.get("/resumes/{resume_id}", response_class=HTMLResponse, responses=NOT_FOUND)
 async def resume_detail(
     request: Request,
     resume_id: str,
@@ -570,7 +574,7 @@ async def resume_detail(
     )
 
 
-@router.get("/resumes/{resume_id}/download")
+@router.get("/resumes/{resume_id}/download", responses=NOT_FOUND)
 async def resume_download(
     resume_id: str, career_user: ModuleUser = Depends(require_career)
 ):
@@ -599,7 +603,9 @@ _RESUME_ACTIONS = {
 }
 
 
-@router.post("/resumes/{resume_id}/{action}", dependencies=CAREER_POST)
+@router.post(
+    "/resumes/{resume_id}/{action}", dependencies=CAREER_POST, responses=NOT_FOUND
+)
 async def resume_action(
     resume_id: str, action: str, career_user: ModuleUser = Depends(require_career)
 ):
@@ -811,7 +817,9 @@ async def opportunity_create(
     return _see_other(f"{OPPORTUNITIES_URL}/{outcome.opportunity_id}?msg={msg}")
 
 
-@router.get("/opportunities/{opportunity_id}", response_class=HTMLResponse)
+@router.get(
+    "/opportunities/{opportunity_id}", response_class=HTMLResponse, responses=NOT_FOUND
+)
 async def opportunity_detail(
     request: Request,
     opportunity_id: str,
@@ -860,6 +868,7 @@ async def opportunity_detail(
     "/opportunities/{opportunity_id}/description",
     response_class=HTMLResponse,
     dependencies=CAREER_POST,
+    responses=NOT_FOUND,
 )
 async def opportunity_add_description(
     request: Request,
@@ -926,7 +935,11 @@ async def _queue_assessment(
     return result
 
 
-@router.post("/opportunities/{opportunity_id}/assess", dependencies=CAREER_POST)
+@router.post(
+    "/opportunities/{opportunity_id}/assess",
+    dependencies=CAREER_POST,
+    responses=NOT_FOUND,
+)
 async def opportunity_assess(
     opportunity_id: str,
     background: BackgroundTasks,
@@ -955,7 +968,11 @@ def _waiting_reason(status) -> str | None:
     return "Waiting to be assessed."
 
 
-@router.post("/opportunities/{opportunity_id}/review", dependencies=CAREER_POST)
+@router.post(
+    "/opportunities/{opportunity_id}/review",
+    dependencies=CAREER_POST,
+    responses=NOT_FOUND_OR_BAD,
+)
 async def opportunity_review(
     request: Request,
     opportunity_id: str,
@@ -1118,7 +1135,7 @@ async def _owned_opportunity(user_id: str, opportunity_id: str | None):
     return detail
 
 
-@router.get("/applications/new", response_class=HTMLResponse)
+@router.get("/applications/new", response_class=HTMLResponse, responses=NOT_FOUND)
 async def application_new(
     request: Request,
     opportunity: str | None = None,
@@ -1149,6 +1166,7 @@ async def application_new(
     "/applications/new",
     response_class=HTMLResponse,
     dependencies=CAREER_POST,
+    responses=NOT_FOUND,
 )
 async def application_create(
     request: Request,
@@ -1216,7 +1234,9 @@ async def application_create(
     return _see_other(f"{APPLICATIONS_URL}/{application_id}?msg=recorded")
 
 
-@router.get("/applications/{application_id}", response_class=HTMLResponse)
+@router.get(
+    "/applications/{application_id}", response_class=HTMLResponse, responses=NOT_FOUND
+)
 async def application_detail(
     request: Request,
     application_id: str,
@@ -1242,7 +1262,11 @@ async def application_detail(
     )
 
 
-@router.post("/applications/{application_id}/stage", dependencies=CAREER_POST)
+@router.post(
+    "/applications/{application_id}/stage",
+    dependencies=CAREER_POST,
+    responses=NOT_FOUND_OR_BAD,
+)
 async def application_stage(
     request: Request,
     application_id: str,
@@ -1272,6 +1296,7 @@ async def application_stage(
     "/applications/{application_id}/events",
     response_class=HTMLResponse,
     dependencies=CAREER_POST,
+    responses=NOT_FOUND,
 )
 async def application_event(
     request: Request,
@@ -1640,7 +1665,7 @@ async def leads_page(
     )
 
 
-@router.post("/leads/{lead_id}/{action}", dependencies=CAREER_POST)
+@router.post("/leads/{lead_id}/{action}", dependencies=CAREER_POST, responses=NOT_FOUND)
 async def lead_action(
     lead_id: str,
     action: str,
@@ -1669,7 +1694,9 @@ async def lead_action(
     raise HTTPException(status_code=404)
 
 
-@router.post("/sources/{source_id}/{action}", dependencies=CAREER_POST)
+@router.post(
+    "/sources/{source_id}/{action}", dependencies=CAREER_POST, responses=NOT_FOUND
+)
 async def sources_action(
     source_id: str,
     action: str,
@@ -1906,7 +1933,7 @@ async def email_preferences(
     return _see_other(f"{EMAIL_URL}?msg={'saved' if saved else 'not_verified'}")
 
 
-@router.post("/email/{action}", dependencies=CAREER_POST)
+@router.post("/email/{action}", dependencies=CAREER_POST, responses=NOT_FOUND)
 async def email_action(action: str, career_user: ModuleUser = Depends(require_career)):
     uid = career_user.user_id
     if action == "test":
