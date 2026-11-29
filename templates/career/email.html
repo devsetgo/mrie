@@ -12,19 +12,45 @@
 <div class="card mb-4">
   <div class="card-header">Your address</div>
   <div class="card-body">
+    <p class="small text-muted mb-3">
+      {% if status.sending_from %}Emails come from <strong>{{ status.sending_from }}</strong>. If one doesn't arrive within a few minutes, check your Junk folder.{% else %}Sending email isn't set up on this site.{% endif %}
+    </p>
     {% if status.address %}
-    <p class="mb-3">
+    <p class="mb-2">
       <strong>{{ status.address }}</strong>
       {% if status.verified %}<span class="badge bg-success">confirmed</span>{% else %}<span class="badge bg-warning text-dark">not confirmed</span>{% endif %}
     </p>
     {% endif %}
-    {{ address_html | safe }}
-    {% if code_html %}
-    <hr>
-    <p class="mb-2">Enter the 6-digit code we sent to {{ status.address }}. It expires 15 minutes after it was sent.</p>
-    {{ code_html | safe }}
+    {% if status.last_send_result %}
+    <p class="small mb-2">
+      Last email you asked for:
+      {% if status.last_send_result == 'accepted' %}<span class="text-success">accepted by the mail service</span>{% else %}<span class="text-danger">not sent ({{ error_labels.get(status.last_send_result, error_labels['other']) | lower }})</span>{% endif %}
+    </p>
     {% endif %}
-    {% if status.address %}
+    {% if status.address and not status.verified %}
+    <div class="border rounded p-3 mb-3">
+      {% if status.code_pending %}
+      <p class="mb-2">Enter the 6-digit code from the <strong>newest</strong> email sent to {{ status.address }}{% if status.code_sent_at %} at {{ status.code_sent_at.strftime('%H:%M') }} UTC{% endif %}. Earlier codes no longer work. It expires at {{ status.code_expires_at.strftime('%H:%M') }} UTC; {{ status.attempts_left }} {{ 'try' if status.attempts_left == 1 else 'tries' }} left.</p>
+      {{ code_html | safe }}
+      {% else %}
+      <p class="mb-2">The code for {{ status.address }} has expired or was used up. Ask for a new one.</p>
+      {% endif %}
+      <div class="d-flex flex-wrap gap-2 align-items-center mt-3">
+        <form method="post" action="/career/email/resend">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn btn-outline-primary btn-sm"{% if status.resend_in %} disabled{% endif %}>Resend code</button>
+        </form>
+        <form method="post" action="/career/email/remove">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn btn-outline-secondary btn-sm">Start over</button>
+        </form>
+        {% if status.resend_in %}<span class="small text-muted">You can ask for another email in {{ status.resend_in }} seconds (reload the page).</span>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+    <p class="small text-muted mb-1">{% if status.verified %}To use a different address, enter it here; it must be confirmed again.{% else %}Enter your address and we'll email it a code.{% endif %}</p>
+    {{ address_html | safe }}
+    {% if status.verified %}
     <form method="post" action="/career/email/remove" class="mt-3">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" class="btn btn-outline-danger btn-sm">Remove address and stop all email</button>

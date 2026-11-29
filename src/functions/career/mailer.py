@@ -83,19 +83,22 @@ def configured() -> bool:
     return transport() is not None
 
 
-def sender() -> str:
+def sender() -> str | None:
+    """The From address: CAREER_MAIL_FROM, else no-reply@ the Mailgun domain."""
     if settings.career_mail_from:
         return settings.career_mail_from
-    return f"MRIE <no-reply@{settings.mailgun_domain}>"
+    if settings.mailgun_domain:
+        return f"MRIE <no-reply@{settings.mailgun_domain}>"
+    return None
 
 
 def build_message(to: str, subject: str, body: str) -> EmailMessage:
     message = EmailMessage()
-    message["From"] = sender()
+    message["From"] = sender() or ""  # deliver() refuses when unconfigured
     message["To"] = to
     message["Subject"] = subject
     message["Date"] = formatdate(localtime=False, usegmt=True)
-    sender_domain = parseaddr(sender())[1].rpartition("@")[2]
+    sender_domain = parseaddr(sender() or "")[1].rpartition("@")[2]
     message["Message-ID"] = make_msgid(domain=sender_domain or None)
     # RFC 3834: an automatic message; well-behaved servers won't auto-reply.
     message["Auto-Submitted"] = "auto-generated"

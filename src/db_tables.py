@@ -907,6 +907,9 @@ class CareerEmailSettings(schema_base, async_db.Base):
     code_attempts = Column(Integer, nullable=False, default=0)
     # The last code or test message sent on request: rate-limits both.
     last_manual_send_at = Column(DateTime, nullable=True)
+    # What happened to it: "accepted" by the mail service, or an error code
+    # (mailer.ERROR_LABELS). Shown on the page, so a lost email is explained.
+    last_send_result = Column(String(30), nullable=True)
     alerts_enabled = Column(Boolean, nullable=False, default=True)
     digest_enabled = Column(Boolean, nullable=False, default=False)
     digest_hour = Column(Integer, nullable=False, default=7)  # user's local time

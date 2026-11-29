@@ -34,6 +34,7 @@ Author:
 
 import hashlib
 import hmac
+import math
 import re
 import secrets
 import uuid
@@ -146,6 +147,21 @@ class EmailStatus:
     quiet_end_hour: int | None
     alerts_break_quiet: bool
     include_counts: bool
+    # The confirmation code and the last email sent on request.
+    code_sent_at: datetime | None = None
+    code_expires_at: datetime | None = None
+    attempts_left: int = CODE_MAX_ATTEMPTS
+    last_send_result: str | None = None
+    resend_in: int = 0  # seconds until another code or test email may be sent
+    sending_from: str | None = None
+
+
+def _wait_seconds(row: CareerEmailSettings | None, now: datetime) -> int:
+    """Seconds left of the one-email-a-minute limit (0 = may send now)."""
+    if row is None or row.last_manual_send_at is None:
+        return 0
+    left = MANUAL_SEND_GAP - (now - row.last_manual_send_at)
+    return max(0, math.ceil(left.total_seconds()))
 
 
 async def _settings_row(session, user_id: str) -> CareerEmailSettings | None:
@@ -174,8 +190,13 @@ def _address(row: CareerEmailSettings | None) -> str | None:
 async def get_status(user_id: str) -> EmailStatus:
     async with async_db.get_db_session() as session:
         row = await _settings_row(session, user_id)
+    sending_from = mailer.sender() if mailer.configured() else None
     if row is None:
-        return EmailStatus(None, False, False, True, False, 7, None, None, False, False)
+        return EmailStatus(
+            None, False, False, True, False, 7, None, None, False, False,
+            sending_from=sending_from,
+        )  # fmt: skip
+    now = _now()
     return EmailStatus(
         address=_address(row),
         verified=row.address_verified_at is not None,
@@ -189,6 +210,12 @@ async def get_status(user_id: str) -> EmailStatus:
         quiet_end_hour=row.quiet_end_hour,
         alerts_break_quiet=row.alerts_break_quiet,
         include_counts=row.include_counts,
+        code_sent_at=row.last_manual_send_at if row.code_hash else None,
+        code_expires_at=row.code_expires_at,
+        attempts_left=max(0, CODE_MAX_ATTEMPTS - row.code_attempts),
+        last_send_result=row.last_send_result,
+        resend_in=_wait_seconds(row, now),
+        sending_from=sending_from,
     )
 
 
@@ -209,6 +236,7 @@ class CodeResult(StrEnum):
     TOO_SOON = "too_soon"
     EMAIL_OFF = "email_off"
     SEND_FAILED = "send_failed"
+    NOTHING_TO_RESEND = "nothing_to_resend"
 
 
 def _code_body(code: str) -> str:
@@ -221,10 +249,52 @@ def _code_body(code: str) -> str:
     )
 
 
+async def _issue_code(session, user_id: str, address: str, now: datetime) -> str:
+    """A new code for `address` (the old one stops working), not yet sent."""
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    await session.execute(
+        update(CareerEmailSettings)
+        .where(CareerEmailSettings.user_id == user_id)
+        .values(
+            encrypted_address=encrypt_text(address),
+            address_verified_at=None,
+            code_hash=_code_hash(user_id, code),
+            code_expires_at=now + CODE_TTL,
+            code_attempts=0,
+            last_manual_send_at=now,
+            last_send_result=None,
+        )
+    )
+    await session.commit()
+    return code
+
+
+async def _record_send(user_id: str, kind: str, error: str | None) -> None:
+    """Keeps what the mail service said, for the page and the log."""
+    async with async_db.get_db_session() as session:
+        await session.execute(
+            update(CareerEmailSettings)
+            .where(CareerEmailSettings.user_id == user_id)
+            .values(last_send_result=error or "accepted")
+        )
+        await session.commit()
+    if error:
+        logger.warning("career email: {} not sent ({})", kind, error)
+    else:
+        logger.info("career email: {} accepted by the mail service", kind)
+
+
+async def _send_code(user_id: str, address: str, code: str) -> str | None:
+    error = await mailer.send(address, "MRIE: your confirmation code", _code_body(code))
+    await _record_send(user_id, "confirmation code", error)
+    return error
+
+
 async def set_address(user_id: str, address: str) -> tuple[CodeResult, str | None]:
     """
     Stores the new address unconfirmed and emails it a code. Changing the
-    address cancels anything still queued for the old one.
+    address cancels anything still queued for the old one. The second value
+    is the error code when sending failed, or the seconds to wait.
     """
     address = (address or "").strip()
     if not valid_address(address):
@@ -232,31 +302,34 @@ async def set_address(user_id: str, address: str) -> tuple[CodeResult, str | Non
     if not settings.career_email_enabled:
         return CodeResult.EMAIL_OFF, None
     now = _now()
-    code = f"{secrets.randbelow(1_000_000):06d}"
     async with async_db.get_db_session() as session:
         row = await _ensure_row(session, user_id)
-        if row.last_manual_send_at and now - row.last_manual_send_at < MANUAL_SEND_GAP:
+        wait = _wait_seconds(row, now)
+        if wait:
             await session.rollback()
-            return CodeResult.TOO_SOON, None
+            return CodeResult.TOO_SOON, str(wait)
         await _cancel_pending(session, user_id)
-        await session.execute(
-            update(CareerEmailSettings)
-            .where(CareerEmailSettings.user_id == user_id)
-            .values(
-                encrypted_address=encrypt_text(address),
-                address_verified_at=None,
-                code_hash=_code_hash(user_id, code),
-                code_expires_at=now + CODE_TTL,
-                code_attempts=0,
-                last_manual_send_at=now,
-            )
-        )
-        await session.commit()
-    error = await mailer.send(address, "MRIE: your confirmation code", _code_body(code))
-    if error:
-        logger.warning("career email: confirmation code not sent ({})", error)
-        return CodeResult.SEND_FAILED, error
-    return CodeResult.SENT, None
+        code = await _issue_code(session, user_id, address, now)
+    error = await _send_code(user_id, address, code)
+    return (CodeResult.SEND_FAILED, error) if error else (CodeResult.SENT, None)
+
+
+async def resend_code(user_id: str) -> tuple[CodeResult, str | None]:
+    """A new code to the address waiting to be confirmed (earlier codes stop working)."""
+    if not settings.career_email_enabled:
+        return CodeResult.EMAIL_OFF, None
+    now = _now()
+    async with async_db.get_db_session() as session:
+        row = await _settings_row(session, user_id)
+        address = _address(row)
+        if address is None or row.address_verified_at is not None:
+            return CodeResult.NOTHING_TO_RESEND, None
+        wait = _wait_seconds(row, now)
+        if wait:
+            return CodeResult.TOO_SOON, str(wait)
+        code = await _issue_code(session, user_id, address, now)
+    error = await _send_code(user_id, address, code)
+    return (CodeResult.SEND_FAILED, error) if error else (CodeResult.SENT, None)
 
 
 class VerifyResult(StrEnum):
@@ -363,8 +436,9 @@ async def send_test(user_id: str) -> tuple[TestResult, str | None]:
         row = await _settings_row(session, user_id)
         if row is None or row.address_verified_at is None:
             return TestResult.NOT_VERIFIED, None
-        if row.last_manual_send_at and now - row.last_manual_send_at < MANUAL_SEND_GAP:
-            return TestResult.TOO_SOON, None
+        wait = _wait_seconds(row, now)
+        if wait:
+            return TestResult.TOO_SOON, str(wait)
         await session.execute(
             update(CareerEmailSettings)
             .where(CareerEmailSettings.user_id == user_id)
@@ -378,6 +452,7 @@ async def send_test(user_id: str) -> tuple[TestResult, str | None]:
         "This is a test of your MRIE career email alerts. It works.\n\n"
         f"Change or stop them here: {site_url('/career/email')}\n",
     )
+    await _record_send(user_id, "test email", error)
     return (TestResult.SEND_FAILED, error) if error else (TestResult.SENT, None)
 
 
