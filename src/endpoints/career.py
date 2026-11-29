@@ -1803,9 +1803,17 @@ async def sources_action(
 
 EMAIL_URL = "/career/email"
 EMAIL_MESSAGES = {
-    "code_sent": ("success", "We sent a 6-digit code to that address. Enter it below."),
+    "code_sent": (
+        "success",
+        "We sent a new 6-digit code. Enter the code from the newest email: "
+        "earlier codes no longer work.",
+    ),
     "bad_address": ("warning", "That doesn't look like an email address."),
-    "too_soon": ("info", "Wait a minute before asking for another email."),
+    "too_soon": (
+        "info",
+        "Nothing was sent: one email a minute. Try again in {wait} seconds.",
+    ),
+    "nothing_to_resend": ("info", "There's no address waiting to be confirmed."),
     "email_off": (
         "warning",
         "Email is switched off on this site (CAREER_EMAIL_ENABLED).",
@@ -1819,7 +1827,11 @@ EMAIL_MESSAGES = {
     "saved": ("success", "Saved."),
     "not_verified": ("info", "Confirm your address first."),
     "test_sent": ("success", "Test email sent. Check your inbox (and spam folder)."),
-    "removed": ("info", "Address removed. No more email will be sent."),
+    "removed": (
+        "info",
+        "Cleared. Enter an address to start again; no email will be sent until "
+        "one is confirmed.",
+    ),
     "retried": ("success", "Failed email will be tried again on the next worker pass."),
 }
 
@@ -1869,12 +1881,24 @@ class EmailPreferencesForm(FormModel):
         return self
 
 
-def _email_message(msg: str | None, error: str | None):
+def _email_message(msg: str | None, error: str | None, wait: str | None = None):
     message = EMAIL_MESSAGES.get(msg or "")
     if message and "{error}" in message[1]:
         label = MAIL_ERROR_LABELS.get(error or "", MAIL_ERROR_LABELS["other"])
         message = (message[0], message[1].format(error=label.lower()))
+    if message and "{wait}" in message[1]:
+        # Only a number reaches the text.
+        seconds = wait if wait and wait.isdigit() and int(wait) <= 60 else "60"
+        message = (message[0], message[1].format(wait=seconds))
     return message
+
+
+def _email_redirect(outcome, detail: str | None):
+    """?msg= plus the wait (seconds) for too_soon or the error code otherwise."""
+    if detail is None:
+        return _see_other(f"{EMAIL_URL}?msg={outcome.value}")
+    key = "wait" if outcome.value == "too_soon" else "error"
+    return _see_other(f"{EMAIL_URL}?msg={outcome.value}&{key}={detail}")
 
 
 async def _email_page(
@@ -1936,9 +1960,10 @@ async def email_page(
     request: Request,
     msg: str | None = None,
     error: str | None = None,
+    wait: str | None = None,
     career_user: ModuleUser = Depends(require_career),
 ):
-    return await _email_page(request, career_user, _email_message(msg, error))
+    return await _email_page(request, career_user, _email_message(msg, error, wait))
 
 
 @router.post("/email/address", response_class=HTMLResponse, dependencies=CAREER_POST)
@@ -1957,8 +1982,7 @@ async def email_address(
     outcome, error = await email_service.set_address(
         career_user.user_id, result.data["address"]
     )
-    suffix = f"&error={error}" if error else ""
-    return _see_other(f"{EMAIL_URL}?msg={outcome.value}{suffix}")
+    return _email_redirect(outcome, error)
 
 
 @router.post("/email/verify", response_class=HTMLResponse, dependencies=CAREER_POST)
@@ -2001,9 +2025,9 @@ async def email_preferences(
 async def email_action(action: str, career_user: ModuleUser = Depends(require_career)):
     uid = career_user.user_id
     if action == "test":
-        outcome, error = await email_service.send_test(uid)
-        suffix = f"&error={error}" if error else ""
-        return _see_other(f"{EMAIL_URL}?msg={outcome.value}{suffix}")
+        return _email_redirect(*await email_service.send_test(uid))
+    if action == "resend":
+        return _email_redirect(*await email_service.resend_code(uid))
     if action == "remove":
         await email_service.remove_address(uid)
         return _see_other(f"{EMAIL_URL}?msg=removed")

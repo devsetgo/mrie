@@ -826,3 +826,132 @@ def test_module_off_gives_404(client_, monkeypatch):
 def test_posts_without_csrf_are_403(verified, path):
     response = verified.post(f"{PAGE}/{path}", data={}, headers=JSON)
     assert response.status_code == 403
+
+
+# --- resend, start over and the status panel --------------------------------------
+
+
+def _codes(mail):
+    return [CODE_RE.search(body).group(1) for _, _, body in mail.sent]
+
+
+def test_resend_sends_a_new_code_and_the_old_one_stops_working(client_, mail):
+    _post(client_, f"{PAGE}/address", address=ADDR)
+    _clear_rate_limit(client_)
+    assert "msg=code_sent" in _msg(_post(client_, f"{PAGE}/resend"))
+    first, second = _codes(mail)
+    assert mail.sent[1][0] == ADDR
+    if first != second:
+        assert "msg=wrong_code" in _msg(_post(client_, f"{PAGE}/verify", code=first))
+    assert "msg=verified" in _msg(_post(client_, f"{PAGE}/verify", code=second))
+
+
+def test_resend_resets_the_tries_and_the_expiry(client_, mail):
+    _post(client_, f"{PAGE}/address", address=ADDR)
+    _set_settings(
+        client_,
+        code_attempts=3,
+        code_expires_at=_utcnow() - timedelta(minutes=1),
+        last_manual_send_at=None,
+    )
+    _post(client_, f"{PAGE}/resend")
+    row = _settings(client_)
+    assert row.code_attempts == 0
+    assert row.code_expires_at > _utcnow() + timedelta(minutes=14)
+
+
+def test_resend_within_a_minute_says_how_long_to_wait(client_, mail):
+    _post(client_, f"{PAGE}/address", address=ADDR)
+    location = _msg(_post(client_, f"{PAGE}/resend"))
+    assert "msg=too_soon" in location
+    wait = int(re.search(r"wait=(\d+)", location).group(1))
+    assert 1 <= wait <= 60
+    assert len(mail.sent) == 1
+    page = client_.get(location).text
+    assert f"Try again in {wait} seconds" in page
+
+
+@pytest.mark.parametrize("wait", ["abc", "999", "-5", ""])
+def test_a_forged_wait_shows_sixty(client_, wait):
+    page = client_.get(f"{PAGE}?msg=too_soon&wait={wait}").text
+    assert "Try again in 60 seconds" in page
+
+
+def test_resend_with_nothing_to_confirm(client_, mail):
+    assert "msg=nothing_to_resend" in _msg(_post(client_, f"{PAGE}/resend"))
+    assert mail.sent == []
+
+
+def test_resend_after_confirming_is_refused(client_, mail, verified):
+    _clear_rate_limit(client_)
+    assert "msg=nothing_to_resend" in _msg(_post(client_, f"{PAGE}/resend"))
+    assert mail.sent == []
+
+
+def test_resend_with_email_off(client_, mail, monkeypatch):
+    _post(client_, f"{PAGE}/address", address=ADDR)
+    monkeypatch.setattr(settings, "career_email_enabled", False)
+    _clear_rate_limit(client_)
+    assert "msg=email_off" in _msg(_post(client_, f"{PAGE}/resend"))
+
+
+def test_resend_failure_is_recorded_and_shown(client_, mail):
+    _post(client_, f"{PAGE}/address", address=ADDR)
+    _clear_rate_limit(client_)
+    mail.error = mailer.CONNECT
+    location = _msg(_post(client_, f"{PAGE}/resend"))
+    assert "msg=send_failed" in location
+    assert "error=connect" in location
+    assert _settings(client_).last_send_result == mailer.CONNECT
+    page = client_.get(PAGE).text
+    assert "not sent (couldn&#39;t reach the mail server)" in page
+
+
+def test_start_over_clears_and_allows_a_new_address_at_once(client_, mail):
+    _post(client_, f"{PAGE}/address", address=ADDR)
+    assert "Start over" in client_.get(PAGE).text
+    assert "msg=removed" in _msg(_post(client_, f"{PAGE}/remove"))
+    assert _settings(client_) is None
+    assert "msg=code_sent" in _msg(
+        _post(client_, f"{PAGE}/address", address="other@example.com")
+    )
+    assert mail.sent[-1][0] == "other@example.com"
+
+
+def test_status_panel_while_unconfirmed(client_, mail, monkeypatch):
+    monkeypatch.setattr(mailer, "sender", lambda: "MRIE <no-reply@example.com>")
+    _post(client_, f"{PAGE}/address", address=ADDR)
+    page = client_.get(PAGE).text
+    assert "MRIE &lt;no-reply@example.com&gt;" in page
+    assert "accepted by the mail service" in page
+    assert "newest" in page
+    assert "5 tries left" in page
+    assert "Resend code" in page
+    assert "You can ask for another email in" in page  # still within the minute
+    status = client_.portal.call(email_service.get_status, _settings(client_).user_id)
+    assert status.code_sent_at is not None
+    assert status.attempts_left == 5
+    assert 1 <= status.resend_in <= 60
+
+
+def test_status_panel_after_the_code_expired(client_, mail):
+    _post(client_, f"{PAGE}/address", address=ADDR)
+    _set_settings(client_, code_expires_at=_utcnow() - timedelta(minutes=1))
+    page = client_.get(PAGE).text
+    assert "has expired or was used up" in page
+    assert "Resend code" in page
+
+
+def test_page_says_when_sending_is_not_set_up(client_):
+    page = client_.get(PAGE).text
+    assert "Sending email isn't set up on this site" in page
+
+
+def test_sender_is_none_without_a_domain_or_from(monkeypatch):
+    monkeypatch.setattr(settings, "career_mail_from", None)
+    monkeypatch.setattr(settings, "mailgun_domain", None)
+    assert mailer.sender() is None
+    monkeypatch.setattr(settings, "mailgun_domain", "mg.example.com")
+    assert mailer.sender() == "MRIE <no-reply@mg.example.com>"
+    monkeypatch.setattr(settings, "career_mail_from", "Alerts <a@example.com>")
+    assert mailer.sender() == "Alerts <a@example.com>"

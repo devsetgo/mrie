@@ -582,6 +582,11 @@ is still to be chosen.
   encrypted, and a 6-digit code is emailed to it. Only a hash of the code is stored. The code
   expires after 15 minutes, and 5 wrong tries lock it. One code or test email a minute at most.
   Nothing is queued before the address is confirmed, so earlier alerts are never sent later.
+  Added 2026-11-30 after the first live test: **Resend code** (a new code; earlier ones stop
+  working; still one email a minute, and the page says how many seconds are left), **Start
+  over** (clears an unconfirmed address), and a status panel showing the From address in use,
+  whether the mail service accepted the last email or why it failed (`last_send_result`,
+  migration `43a1aac3da73`), when the code was sent and expires, and how many tries are left.
   Changing or removing the address cancels queued mail. Table `career_email_settings` and
   outbox retry columns, migration `05657a5b12d5`. The settings are left out of the export
   (switches and a code hash).
