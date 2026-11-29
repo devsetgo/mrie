@@ -561,7 +561,9 @@ def test_form_rejects_other_providers(env):
     ],
 )
 @pytest.mark.parametrize("case", [str.lower, str.upper])
-def test_pasted_url_identity_matches_the_feed_in_any_case(url, adapter, board_key, case):
+def test_pasted_url_identity_matches_the_feed_in_any_case(
+    url, adapter, board_key, case
+):
     from src.functions.career.job_urls import provider_identity
 
     job_id = case("0f8e2c1a-1234-4abc-9def-0123456789ab")
@@ -571,4 +573,3 @@ def test_pasted_url_identity_matches_the_feed_in_any_case(url, adapter, board_ke
     )  # fmt: skip
     expected = ADAPTERS[adapter].identity(board_key, job)
     assert provider_identity(url.format(id=job_id)) == expected
-

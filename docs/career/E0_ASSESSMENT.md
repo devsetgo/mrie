@@ -541,3 +541,37 @@ opportunity page.
 - **Not in E6**: a company registry beyond the per-source employer name; "confirmed closed"
   (only the employer saying so would confirm it, and the feeds don't).
 
+
+## 23. E7 plan and E7a as built (2026-11-29): metrics
+
+E7 is split. **E7a** (this) is the metrics page. **E7b** is the daily digest, quiet hours
+and email delivery. Owner decision 2026-11-29: alerts go by email to the owner's own address.
+The address is entered and verified with a one-time code in the app, never stored in the repo or
+config. The message stays generic ("New item in MRIE — sign in to review"). The SMTP account
+is still to be chosen.
+
+- **Page** Career → Metrics (`/career/metrics?days=30|90|365|0`, default 90; anything else
+  falls back to 90), `functions/career/metrics_service.py`. No new tables, so nothing to export.
+- **Two cohorts, named on the page.** The funnel counts unique opportunities first seen in the
+  window, each once at every step it reached: found, assessed, high priority (the latest
+  assessment), shortlisted or applied, applied, employer responded, interview, offer.
+  Conversion and timings count applications submitted in the window, which are attempts.
+- **Stages reached** are the current stage plus every stage the history moved through. The
+  history comes from the encrypted stage events, decrypted for the count. A logged interview
+  counts as an interview. "Rejected" is a response. "Closed with no response" is not, and is
+  shown apart from rejections.
+- **AC-34**: no double counting. A missing date drops the item from a timing's sample, and a
+  negative span (dates out of order) is dropped as a data error; the page shows both counts.
+  A zero denominator shows "unavailable", never 0%. "Posted to found" uses only dates from the
+  posting itself, with coverage shown. Medians use the middle two for an even sample; the 90th
+  percentile is nearest-rank.
+- **Sources**: first-source attribution ("found first" adds up to the total) beside an
+  all-source "listed" count (it can add up to more). Run outcomes, jobs read, new, unreadable and
+  deferred, median run time, last success. A source is stale when it hasn't succeeded in three
+  of its intervals. Jobs with no feed are one "pasted by hand or a removed source" row.
+  A pasted job a feed later adopts counts for the feed: adoption rewrites the link.
+- **AI usage** per job and model, counted the way `spend.py` counts against the caps (reserved,
+  settled, uncertain). Cost per source isn't shown: the ledger isn't linked to sources.
+- **Not in E7a**: charts beyond the funnel bars; breakdowns by location, industry, role family
+  or résumé variant (the opportunity data doesn't classify those yet); a false-positive alert
+  measure (it needs feedback on alerts).

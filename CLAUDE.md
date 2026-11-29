@@ -198,6 +198,10 @@ kind.
   complete run, once per opportunity across all its identity rows; a
   failed or partial run must never count as a miss, and it never
   changes an application.
+  The metrics page (`functions/career/metrics_service.py`) counts in
+  Python over one user's rows; its module docstring defines the cohorts
+  and the AC-34 rules (no double counting, missing dates out of the
+  sample, a zero denominator is "unavailable").
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 

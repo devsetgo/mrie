@@ -41,6 +41,7 @@ from pydantic_schemaforms import (
 from ..functions.career import (
     application_service,
     export_service,
+    metrics_service,
     opportunity_service,
     policy_forms,
     profile_forms,
@@ -1408,6 +1409,28 @@ async def _search_blocked(user: ModuleUser) -> str | None:
     if user.user_id in await source_service.search_paused_users({user.user_id}):
         return "run_paused"
     return None
+
+
+@router.get("/metrics", response_class=HTMLResponse)
+async def metrics_page(
+    request: Request,
+    days: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    """The funnel, conversion, timings, sources and usage (spec section 16)."""
+    # A hand-edited ?days= falls back to the default window, never a 422.
+    window = int(days) if days and days.isdigit() else metrics_service.DEFAULT_WINDOW
+    metrics = await metrics_service.compute(career_user.user_id, window)
+    return templates.TemplateResponse(
+        request=request,
+        name="career/metrics.html",
+        context={
+            "m": metrics,
+            "windows": metrics_service.WINDOWS,
+            "monthly_budget": settings.career_monthly_ai_budget_usd,
+            "ai_enabled": settings.career_ai_enabled,
+        },
+    )
 
 
 @router.get("/sources", response_class=HTMLResponse)
