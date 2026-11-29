@@ -56,6 +56,8 @@ services:
       - phrase
       - salt
       - openai_key
+      - career_smtp_password
+      - mailgun_api_key
     environment:
       # Pinned here, not left to .env (these win over env_file), so the
       # volume mounts below and the paths the app writes to can't drift
@@ -128,3 +130,10 @@ secrets:
     file: ${SHARED_SECRETS_DIR:-/opt/docker/shared/secrets}/salt
   openai_key:
     file: ${SHARED_SECRETS_DIR:-/opt/docker/shared/secrets}/openai_key
+  # Career email: SMTP password and Mailgun API key. Create both files even
+  # when unused (empty is fine): compose refuses to start with a missing one.
+  career_smtp_password:
+    file: ${SHARED_SECRETS_DIR:-/opt/docker/shared/secrets}/career_smtp_password
+  # Career email via Mailgun's API (empty file when unused).
+  mailgun_api_key:
+    file: ${SHARED_SECRETS_DIR:-/opt/docker/shared/secrets}/mailgun_api_key

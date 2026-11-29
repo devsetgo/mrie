@@ -9,8 +9,10 @@ or assessing it again never does, so a dismissed job stays dismissed until
 reopened (AC-40). Every change appends a CareerEvents row with the reason,
 encrypted.
 
-Alerts (spec 13.1) are in-app only for now: a job that's assessed as high
-priority gets one alert per posting text, and none while it's dismissed.
+Alerts (spec 13.1): a job that's assessed as high priority gets one
+in-app alert per posting text, and none while it's dismissed. The same
+alert is queued as an email when the user has set that up
+(email_service).
 
 Every function takes the user_id from the route's ModuleUser and filters on
 it (E0_ASSESSMENT.md section 7).
@@ -33,6 +35,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from ...db_init import async_db
 from ...db_tables import CareerEvents, CareerNotificationOutbox, CareerOpportunities
 from ..encrypt import decrypt_text, encrypt_text
+from . import email_service
 
 MAX_REASON_CHARS = 500
 
@@ -182,6 +185,8 @@ async def alert_high_priority(
         )
         .on_conflict_do_nothing(index_elements=["user_id", "channel", "dedupe_key"])
     )
+    # The email copy, only for a confirmed address with alerts on (E7b).
+    await email_service.queue_alert(session, user_id, opportunity_id, key)
 
 
 @dataclass(frozen=True)

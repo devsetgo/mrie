@@ -19,6 +19,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     Column,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -816,8 +817,48 @@ class CareerNotificationOutbox(schema_base, async_db.Base):
     event_type = Column(String(30), nullable=False)  # high_priority, ...
     channel = Column(String(20), nullable=False, default="in_app")
     dedupe_key = Column(String(64), nullable=False)
+    # in_app: pending (unread) -> read. email: pending -> sending (leased)
+    # -> sent | failed (gave up) | expired (too old to send) | cancelled.
     state = Column(String(20), nullable=False, default="pending", index=True)
     delivered_at = Column(DateTime, nullable=True)  # in_app: when marked read
+    # Email delivery only: retries with backoff, and a lease while sending.
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at = Column(DateTime, nullable=True, index=True)
+    lease_expires_at = Column(DateTime, nullable=True)
+    last_error_code = Column(String(30), nullable=True)
+
+
+class CareerEmailSettings(schema_base, async_db.Base):
+    """
+    Where and when a user's career alerts are emailed (spec 13.1, E7b).
+    One row per user. The address is encrypted and used only after the user
+    confirms a one-time code sent to it; only the code's hash is stored.
+    """
+
+    __tablename__ = "career_email_settings"
+    __table_args__ = ({"comment": "Career email alert settings, one per user"},)
+
+    user_id = Column(
+        String, ForeignKey(USERS_PKID_FK), nullable=False, unique=True, index=True
+    )
+    encrypted_address = Column(LargeBinary, nullable=True)
+    address_verified_at = Column(DateTime, nullable=True)
+    code_hash = Column(String(64), nullable=True)
+    code_expires_at = Column(DateTime, nullable=True)
+    code_attempts = Column(Integer, nullable=False, default=0)
+    # The last code or test message sent on request: rate-limits both.
+    last_manual_send_at = Column(DateTime, nullable=True)
+    alerts_enabled = Column(Boolean, nullable=False, default=True)
+    digest_enabled = Column(Boolean, nullable=False, default=False)
+    digest_hour = Column(Integer, nullable=False, default=7)  # user's local time
+    # Quiet hours, local, [start, end) and may wrap midnight; None = off.
+    quiet_start_hour = Column(Integer, nullable=True)
+    quiet_end_hour = Column(Integer, nullable=True)
+    alerts_break_quiet = Column(Boolean, nullable=False, default=False)
+    # Opt-in: put counts (never job details) in the email text.
+    include_counts = Column(Boolean, nullable=False, default=False)
+    last_digest_on = Column(Date, nullable=True)  # user's local date
+    key_version = Column(Integer, nullable=False, default=1)
 
 
 class CareerApplications(schema_base, async_db.Base):

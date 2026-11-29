@@ -575,3 +575,40 @@ is still to be chosen.
 - **Not in E7a**: charts beyond the funnel bars; breakdowns by location, industry, role family
   or résumé variant (the opportunity data doesn't classify those yet); a false-positive alert
   measure (it needs feedback on alerts).
+
+## 24. E7b as built (2026-11-29): email alerts and the daily digest
+
+- **Opt-in, per user**: Career → Email alerts. The user enters an address. It is stored
+  encrypted, and a 6-digit code is emailed to it. Only a hash of the code is stored. The code
+  expires after 15 minutes, and 5 wrong tries lock it. One code or test email a minute at most.
+  Nothing is queued before the address is confirmed, so earlier alerts are never sent later.
+  Changing or removing the address cancels queued mail. Table `career_email_settings` and
+  outbox retry columns, migration `05657a5b12d5`. The settings are left out of the export
+  (switches and a code hash).
+- **Text is generic** (spec 13.1): "New item in MRIE. Sign in to review" with the dashboard
+  link, and the same for the digest. With "include counts" on, it gives numbers only. No
+  employer, title, salary or résumé detail, and no direct link to a job.
+- **What's sent**: an email when a job is assessed high priority. It is queued in the same
+  transaction as the in-app alert, with the same dedupe key, so there is one per posting text.
+  Several pending alerts go as one message. A daily digest at the user's local hour covers new
+  high-priority matches, jobs found and follow-ups due in the last 24 hours. It is sent only when
+  there's something in it, starting the day after the address is confirmed.
+- **Quiet hours** (local, may wrap midnight) hold mail until they end. High-priority alerts may
+  break them if the user opts in; the digest never does.
+- **Delivery** happens only in the worker (`--process email`, part of `all`, after sources and
+  work so this pass's alerts go out). The web app sends only the code and a requested test.
+  `mailer.py` sends through Mailgun's HTTP API (`messages.mime`, Mailgun's US or EU host only,
+  key from the `mailgun_api_key` secret) when `MAILGUN_DOMAIN` and the key are set. Otherwise it
+  uses SMTP (stdlib smtplib, always STARTTLS or TLS with certificate checks, in a thread with a
+  timeout). Owner decision 2026-11-29: Mailgun's API. Errors become fixed codes (auth, refused, connect, timeout, rate_limited, other), never
+  server text, and the address is never logged.
+- **At-least-once**: a row is leased while sending. A crash after the server accepted it can
+  send it twice. Retries come after 5, 15, 60 and 240 minutes, then the row is "failed" and
+  shown with Retry. Unsent alerts expire after 48 hours and digests after 24.
+- **Gates**: `CAREER_EMAIL_ENABLED` (off by default) and a complete transport: Mailgun (key and
+  domain) or SMTP (password in the Docker secret `career_smtp_password`). A user who loses career access gets no mail.
+  Search pause doesn't stop email: alerts come from assessments, which a pause doesn't stop
+  either.
+- **Owner setup**: Mailgun, sending from `no-reply@` on a verified domain. See
+  `deploy/README.md` "Email alerts".
+

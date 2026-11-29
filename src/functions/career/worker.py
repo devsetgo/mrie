@@ -42,7 +42,7 @@ from ...db_init import async_db
 from ...db_tables import Users
 from ...settings import settings
 from ..module_access import ModuleUser, user_has_module
-from . import source_service, work_queue
+from . import email_service, mailer, source_service, work_queue
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -80,9 +80,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--process",
-        choices=("due", "work", "all"),
+        choices=("due", "work", "email", "all"),
         default="all",
-        help="due: scheduled job sources; work: queued assessments; all: both",
+        help="due: scheduled job sources; work: queued assessments; "
+        "email: alert and digest email; all: every one",
     )
     parser.add_argument(
         "--dry-run",
@@ -238,6 +239,40 @@ async def process_sources(
             report.results["error"] += 1
 
 
+async def process_email(args: argparse.Namespace, report: PassReport) -> None:
+    """
+    Queue due digests, then send due alert and digest email, per user with
+    career access. Nothing is sent while CAREER_EMAIL_ENABLED is off or SMTP
+    isn't set up; queued mail waits (and an old alert expires, never sent).
+    """
+    if not settings.career_email_enabled:
+        report.notes.append("email off")
+        return
+    if not mailer.configured():
+        report.notes.append("email not configured")
+        return
+    now = email_service._now()
+    candidates = await email_service.users_with_digest_on()
+    candidates |= await email_service.users_with_due_mail(now)
+    users = await _career_users(candidates)
+    report.skipped_users += len(candidates - set(users))
+    if args.dry_run:
+        report.planned += len(users)
+        return
+    queued = await email_service.queue_digests(users, now)
+    if queued:
+        report.results["email_digest_queued"] += queued
+    for user_id in await email_service.users_with_due_mail(now) & set(users):
+        try:
+            done = await email_service.deliver_for_user(users[user_id], now)
+        except Exception:
+            logger.exception("career worker: email delivery failed unexpectedly")
+            report.results["error"] += 1
+            continue
+        for key, n in done.items():
+            report.results[f"email_{key}"] += n
+
+
 async def run_pass(args: argparse.Namespace) -> PassReport:
     report = PassReport()
     started = time.monotonic()
@@ -257,6 +292,9 @@ async def run_pass(args: argparse.Namespace) -> PassReport:
         await process_sources(args, report, deadline)
     if args.process in ("work", "all") and not args.source:
         await process_work(args, report, deadline)
+    # Last, so alerts raised by this pass's assessments go out in it.
+    if args.process in ("email", "all") and not args.source:
+        await process_email(args, report)
     return report
 
 

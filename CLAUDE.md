@@ -205,6 +205,11 @@ kind.
   Python over one user's rows; its module docstring defines the cohorts
   and the AC-34 rules (no double counting, missing dates out of the
   sample, a zero denominator is "unavailable").
+  Email alerts (`functions/career/email_service.py`, `mailer.py`) are
+  opt-in per user with a confirmed address. Mail text stays generic (never
+  a job, employer or salary), only the worker sends alerts and digests,
+  and the Mailgun API key / SMTP password are the Docker secrets
+  `mailgun_api_key` / `career_smtp_password`.
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 

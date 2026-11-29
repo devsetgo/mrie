@@ -9,10 +9,11 @@ from enum import (
     Enum,  # For creating enumerations, which are a set of symbolic names bound to unique constant values
 )
 from functools import lru_cache  # For caching the results of expensive function calls
-from typing import Optional
+from typing import Literal, Optional
 
 from loguru import logger  # For logging
 from pydantic import (  # For validating data
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -217,21 +218,54 @@ class Settings(BaseSettings):
     # Per model call. Kept below the work-item lease (5 minutes) so a slow
     # call can't outlive the lease and race the worker that retakes it.
     career_model_timeout_seconds: int = Field(120, ge=10, le=240)
+    # Career email (E7b): off by default. The worker sends alerts and the
+    # daily digest over SMTP; the web app only sends the one-time code and a
+    # test message the user asks for. The password is a Docker secret
+    # (career_smtp_password). Mail text is generic and never names a job.
+    career_email_enabled: bool = False
+    career_smtp_host: Optional[str] = None
+    career_smtp_port: int = Field(587, ge=1, le=65535)
+    # starttls (port 587) or ssl (port 465). Plain-text SMTP isn't offered.
+    career_smtp_security: Literal["starttls", "ssl"] = "starttls"
+    career_smtp_username: Optional[str] = None
+    career_smtp_password: Optional[SecretStr] = None
+    # e.g. "MRIE <no-reply@mikeryan.ie>"
+    career_mail_from: Optional[str] = None
+    career_smtp_timeout_seconds: int = Field(20, ge=5, le=60)
+    # Mailgun's HTTP API, used instead of SMTP when a key and domain are set.
+    # The key is a Docker secret (mailgun_api_key) in production. Only
+    # Mailgun's own US and EU API hosts are accepted.
+    mailgun_api_key: Optional[SecretStr] = None
+    mailgun_domain: Optional[str] = Field(
+        None, validation_alias=AliasChoices("mailgun_domain", "mailgun_sandbox_domain")
+    )
+    mailgun_base_url: Literal[
+        "https://api.mailgun.net", "https://api.eu.mailgun.net"
+    ] = "https://api.mailgun.net"
 
     @field_validator(
         "career_qualification_model",
         "career_extraction_model",
         "career_triage_model",
         "career_discovery_model",
+        "career_smtp_host",
+        "career_smtp_username",
+        "career_mail_from",
+        "mailgun_domain",
         mode="before",
     )
     @classmethod
-    def blank_model_is_unset(cls, value):
+    def blank_model_is_unset(cls, value):  # also blank SMTP/Mailgun values
         # The env templates ship CAREER_*_MODEL= empty; that means "no model",
         # not a model called "".
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("mailgun_base_url", mode="before")
+    @classmethod
+    def mailgun_url_without_slash(cls, value):
+        return value.strip().rstrip("/") if isinstance(value, str) else value
 
     @model_validator(mode="before")
     @classmethod

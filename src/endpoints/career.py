@@ -40,6 +40,7 @@ from pydantic_schemaforms import (
 
 from ..functions.career import (
     application_service,
+    email_service,
     export_service,
     metrics_service,
     opportunity_service,
@@ -57,6 +58,7 @@ from ..functions.career.job_text import (
     text_to_paragraphs,
 )
 from ..functions.career.job_urls import MAX_URL_CHARS, canonical_url
+from ..functions.career.mailer import ERROR_LABELS as MAIL_ERROR_LABELS
 from ..functions.career.opportunity_import import prepare_import
 from ..functions.career.policy_domain import (
     FIT_DIMENSIONS,
@@ -1542,4 +1544,218 @@ async def sources_action(
         return _see_other(
             f"{SOURCES_URL}?msg=checked&jobs={result['jobs']}&matched={result['matched']}"
         )
+    raise HTTPException(status_code=404)
+
+
+# --- email alerts (E7b) -----------------------------------------------------------
+
+EMAIL_URL = "/career/email"
+EMAIL_MESSAGES = {
+    "code_sent": ("success", "We sent a 6-digit code to that address. Enter it below."),
+    "bad_address": ("warning", "That doesn't look like an email address."),
+    "too_soon": ("info", "Wait a minute before asking for another email."),
+    "email_off": (
+        "warning",
+        "Email is switched off on this site (CAREER_EMAIL_ENABLED).",
+    ),
+    "send_failed": ("danger", "The email couldn't be sent: {error}."),
+    "verified": ("success", "Address confirmed. Choose what to receive below."),
+    "wrong_code": ("warning", "That code isn't right. Check it and try again."),
+    "code_expired": ("warning", "That code has expired. Ask for a new one."),
+    "code_locked": ("warning", "Too many wrong codes. Ask for a new one."),
+    "no_code": ("info", "Enter your address first; we'll send it a code."),
+    "saved": ("success", "Saved."),
+    "not_verified": ("info", "Confirm your address first."),
+    "test_sent": ("success", "Test email sent. Check your inbox (and spam folder)."),
+    "removed": ("info", "Address removed. No more email will be sent."),
+    "retried": ("success", "Failed email will be tried again on the next worker pass."),
+}
+
+
+class EmailAddressForm(FormModel):
+    address: str = Field(
+        title="Email address",
+        min_length=3,
+        max_length=email_service.MAX_ADDRESS,
+        ui_help_text="We'll send a code to confirm it. Alerts never include job details.",
+    )
+
+
+class EmailCodeForm(FormModel):
+    code: str = Field(title="Confirmation code", min_length=6, max_length=12)
+
+
+class EmailPreferencesForm(FormModel):
+    alerts_enabled: bool = Field(
+        True, title="Email me when there's a new high-priority match"
+    )
+    digest_enabled: bool = Field(False, title="Send a daily summary")
+    digest_hour: int = Field(
+        7, title="Daily summary hour (0-23, your time zone)", ge=0, le=23
+    )
+    quiet_start_hour: int | None = Field(
+        None,
+        title="Quiet hours start (0-23, blank for none)",
+        ge=0,
+        le=23,
+    )
+    quiet_end_hour: int | None = Field(
+        None, title="Quiet hours end (0-23)", ge=0, le=23
+    )
+    alerts_break_quiet: bool = Field(
+        False, title="High-priority alerts may arrive during quiet hours"
+    )
+    include_counts: bool = Field(
+        False,
+        title="Include counts in the email (numbers only, never job details)",
+    )
+
+    @model_validator(mode="after")
+    def quiet_hours_need_both(self) -> Self:
+        if (self.quiet_start_hour is None) != (self.quiet_end_hour is None):
+            raise ValueError("Set both quiet hours, or neither.")
+        return self
+
+
+def _email_message(msg: str | None, error: str | None):
+    message = EMAIL_MESSAGES.get(msg or "")
+    if message and "{error}" in message[1]:
+        label = MAIL_ERROR_LABELS.get(error or "", MAIL_ERROR_LABELS["other"])
+        message = (message[0], message[1].format(error=label.lower()))
+    return message
+
+
+async def _email_page(
+    request: Request,
+    career_user: ModuleUser,
+    message=None,
+    address_html: str | None = None,
+    code_html: str | None = None,
+    prefs_html: str | None = None,
+):
+    uid = career_user.user_id
+    status = await email_service.get_status(uid)
+    if address_html is None:
+        address_html = await render_form_html_async(
+            EmailAddressForm,
+            form_data={"address": status.address or ""},
+            **form_options(request, f"{EMAIL_URL}/address"),
+        )
+    if code_html is None and status.code_pending:
+        code_html = await render_form_html_async(
+            EmailCodeForm, **form_options(request, f"{EMAIL_URL}/verify")
+        )
+    if prefs_html is None and status.verified:
+        prefs_html = await render_form_html_async(
+            EmailPreferencesForm,
+            form_data={
+                "alerts_enabled": status.alerts_enabled,
+                "digest_enabled": status.digest_enabled,
+                "digest_hour": status.digest_hour,
+                "quiet_start_hour": status.quiet_start_hour,
+                "quiet_end_hour": status.quiet_end_hour,
+                "alerts_break_quiet": status.alerts_break_quiet,
+                "include_counts": status.include_counts,
+            },
+            **form_options(request, f"{EMAIL_URL}/preferences"),
+        )
+    return templates.TemplateResponse(
+        request=request,
+        name="career/email.html",
+        context={
+            "status": status,
+            "message": message,
+            "address_html": address_html,
+            "code_html": code_html,
+            "prefs_html": prefs_html,
+            "deliveries": await email_service.recent_deliveries(uid),
+            "state_labels": email_service.STATE_LABELS,
+            "event_labels": email_service.EVENT_LABELS,
+            "error_labels": MAIL_ERROR_LABELS,
+            "email_on": settings.career_email_enabled,
+            "timezone": career_user.timezone or "UTC",
+            "csrf_token": issue_csrf_token(request),
+        },
+    )
+
+
+@router.get("/email", response_class=HTMLResponse)
+async def email_page(
+    request: Request,
+    msg: str | None = None,
+    error: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    return await _email_page(request, career_user, _email_message(msg, error))
+
+
+@router.post("/email/address", response_class=HTMLResponse, dependencies=CAREER_POST)
+async def email_address(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    result = EmailAddressForm.validate(
+        await request.form(), **form_options(request, f"{EMAIL_URL}/address")
+    )
+    if not result.is_valid:
+        return await _email_page(
+            request,
+            career_user,
+            address_html=await result.render_with_errors_async(),
+        )
+    outcome, error = await email_service.set_address(
+        career_user.user_id, result.data["address"]
+    )
+    suffix = f"&error={error}" if error else ""
+    return _see_other(f"{EMAIL_URL}?msg={outcome.value}{suffix}")
+
+
+@router.post("/email/verify", response_class=HTMLResponse, dependencies=CAREER_POST)
+async def email_verify(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    result = EmailCodeForm.validate(
+        await request.form(), **form_options(request, f"{EMAIL_URL}/verify")
+    )
+    if not result.is_valid:
+        return await _email_page(
+            request, career_user, code_html=await result.render_with_errors_async()
+        )
+    outcome = await email_service.verify_code(
+        career_user.user_id, result.data["code"], career_user.timezone
+    )
+    return _see_other(f"{EMAIL_URL}?msg={outcome.value}")
+
+
+@router.post(
+    "/email/preferences", response_class=HTMLResponse, dependencies=CAREER_POST
+)
+async def email_preferences(
+    request: Request, career_user: ModuleUser = Depends(require_career)
+):
+    result = EmailPreferencesForm.validate(
+        await request.form(), **form_options(request, f"{EMAIL_URL}/preferences")
+    )
+    if not result.is_valid:
+        return await _email_page(
+            request, career_user, prefs_html=await result.render_with_errors_async()
+        )
+    saved = await email_service.save_preferences(
+        career_user.user_id, email_service.Preferences(**result.data)
+    )
+    return _see_other(f"{EMAIL_URL}?msg={'saved' if saved else 'not_verified'}")
+
+
+@router.post("/email/{action}", dependencies=CAREER_POST)
+async def email_action(action: str, career_user: ModuleUser = Depends(require_career)):
+    uid = career_user.user_id
+    if action == "test":
+        outcome, error = await email_service.send_test(uid)
+        suffix = f"&error={error}" if error else ""
+        return _see_other(f"{EMAIL_URL}?msg={outcome.value}{suffix}")
+    if action == "remove":
+        await email_service.remove_address(uid)
+        return _see_other(f"{EMAIL_URL}?msg=removed")
+    if action == "retry":
+        await email_service.retry_failed(uid)
+        return _see_other(f"{EMAIL_URL}?msg=retried")
     raise HTTPException(status_code=404)

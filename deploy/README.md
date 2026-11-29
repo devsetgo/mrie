@@ -39,7 +39,8 @@ version tag and `latest`, which is what the server pulls.
    printf '%s' 'your-phrase'     | sudo tee phrase     >/dev/null
    printf '%s' 'your-salt'       | sudo tee salt       >/dev/null
    printf '%s' 'sk-...'          | sudo tee openai_key >/dev/null
-   sudo chmod 0444 phrase salt openai_key
+   sudo touch career_smtp_password mailgun_api_key   # empty until email alerts are set up
+   sudo chmod 0444 phrase salt openai_key career_smtp_password mailgun_api_key
    ```
 
    `phrase` and `salt` must be exactly the values the notes were encrypted
@@ -125,6 +126,36 @@ Exit codes: 0 ran or nothing to do (or the module is off), 1 systemic failure, 2
 the database isn't migrated to the image's version. `--dry-run` shows what would run without
 doing it. **Stop the timer before a deploy that migrates** (`sudo systemctl stop
 mrie-career-worker.timer`), then start it again after the app is up.
+
+### Email alerts (optional)
+
+Career alerts and the daily digest can be emailed. The message is generic ("New item in MRIE,
+sign in to review") and never names a job. Each user enters and confirms their own address on
+Career → Email alerts. To set it up with Mailgun's API:
+
+1. In Mailgun, add a sending domain, e.g. `mg.mikeryan.ie` (or `mikeryan.ie` itself). Add the DNS
+   records it lists (SPF and DKIM TXT records) in Cloudflare. If the domain already has an SPF
+   record, add Mailgun's `include:` to that one record: a domain may have only one. Until it
+   verifies, the sandbox domain works, but only for recipients added and confirmed under
+   "Authorized recipients" in Mailgun.
+2. Put the API key in the secret file, with no newline:
+   `printf '%s' '<key>' | sudo tee /opt/docker/shared/secrets/mailgun_api_key >/dev/null`.
+3. In `.env`:
+   ```sh
+   CAREER_EMAIL_ENABLED=True
+   MAILGUN_DOMAIN=mg.mikeryan.ie
+   MAILGUN_BASE_URL=https://api.mailgun.net     # EU accounts: https://api.eu.mailgun.net
+   CAREER_MAIL_FROM=MRIE <no-reply@mg.mikeryan.ie>   # optional; this is the default
+   ```
+   The From address must be on the domain Mailgun verified.
+4. `docker compose up -d`. Then on Career → Email alerts, enter your address, confirm the code,
+   and press "Send a test email". The worker (above) sends the alerts and digests, so its timer
+   must be running. The page lists recent email and why any failed.
+
+Any other SMTP service works instead: leave `MAILGUN_DOMAIN` empty and set the
+`CAREER_SMTP_*` values and the `career_smtp_password` secret (see `.env.pre-prd`). The container
+needs outbound HTTPS to Mailgun (or the SMTP port). Turn email off with
+`CAREER_EMAIL_ENABLED=False`: queued mail waits, and alerts older than 48 hours expire unsent.
 
 ## Backups
 

@@ -9,8 +9,9 @@ in EXPORTED_TABLES; tests/test_career_export.py fails if a career table is
 neither exported nor deliberately left out.
 
 Left out on purpose: the work queue and the alert outbox (operational
-state, no user data), and career_accounts (the admin's pause flags and
-notes about this user).
+state, no user data), career_accounts (the admin's pause flags and
+notes about this user), and career_email_settings (delivery switches and a
+code hash; the address is shown on the email page).
 
 Built in memory and returned to the route; nothing is written to disk.
 A field that fails to decrypt (wrong key) is marked, not fatal, so the rest
@@ -34,6 +35,7 @@ from ...db_tables import (
     CareerApplications,
     CareerAssessments,
     CareerCompanies,
+    CareerEmailSettings,
     CareerEvents,
     CareerJobSnapshots,
     CareerNotificationOutbox,
@@ -71,7 +73,14 @@ EXPORTED_TABLES = {
     "search_sources": CareerSearchSources,
     "search_runs": CareerSearchRuns,
 }
-NOT_EXPORTED = {CareerWorkItems, CareerNotificationOutbox, CareerAccounts}
+NOT_EXPORTED = {
+    CareerWorkItems,
+    CareerNotificationOutbox,
+    CareerAccounts,
+    # Delivery settings: the address is the user's own and shown on the email
+    # page; the rest is a code hash and switches, not career data.
+    CareerEmailSettings,
+}
 
 # Encrypted columns whose plaintext is JSON (the rest are plain text).
 _JSON_COLUMNS = {
