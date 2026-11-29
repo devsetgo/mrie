@@ -21,6 +21,20 @@ os.environ["DEV_FAKE_LOGIN_ENABLED"] = "True"
 # otherwise look logged-in on the first request and unauthenticated on the
 # next.
 os.environ["HTTPS_ONLY"] = "False"
+# Never read the developer's .env: its feature flags (CAREER_ENABLED,
+# CSP_ENFORCE, ...) silently changed what ~20 tests saw. Every setting
+# comes from its default or from here, as in CI (no .env there either).
+# setdefault keeps CI's own values; these are placeholders, not secrets.
+os.environ["MRIE_ENV_FILE"] = ""
+for _name, _value in {
+    "PHRASE": "test-phrase-not-a-real-secret",
+    "SALT": "test-salt-not-a-real-secret",
+    "ADMIN_USER": "test-admin",
+    "SESSION_SECRET_KEY": "test-session-secret-not-a-real-secret",
+    "REGISTRATION_BOOTSTRAP_TOKEN": "test-bootstrap-token",
+    "OPENAI_KEY": "test-openai-key-not-a-real-secret",
+}.items():
+    os.environ.setdefault(_name, _value)
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

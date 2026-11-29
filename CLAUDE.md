@@ -38,7 +38,10 @@ Local dev defaults to `DB_DRIVER=sqlite`, a file at
 devcontainer's `postCreateCommand` runs `alembic upgrade head` against it
 on container creation. Set `DB_DRIVER=memory` in `.env` instead for a
 quick, disposable in-memory DB (this is what the automated test suite
-always uses, regardless of `.env` — see `tests/conftest.py`).
+always uses, regardless of `.env` — see `tests/conftest.py`). The test
+suite reads no `.env` at all (`MRIE_ENV_FILE=""`, set in conftest): every
+setting is its default or a conftest placeholder, as in CI, so local
+feature flags like `CAREER_ENABLED` or `CSP_ENFORCE` can't change results.
 
 Run a single test directly (skips pre-commit and coverage/badge generation):
 

@@ -274,7 +274,9 @@ class Settings(BaseSettings):
         return self
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # MRIE_ENV_FILE="" reads no file: the test suite uses it so a
+        # developer's .env (feature flags, CSP mode) can't change results.
+        env_file=os.environ.get("MRIE_ENV_FILE", ".env") or None,
         env_file_encoding="utf-8",
         secrets_dir=SECRETS_DIR,
         extra="allow",
