@@ -63,7 +63,7 @@ jobs:
         run: PYTHONPATH=. pytest
 
       - name: SonarCloud Scan
-        uses: SonarSource/sonarqube-scan-action@v8.4.0
+        uses: SonarSource/sonarqube-scan-action@v8.5.1
         with:
           projectBaseDir: .
           args: >
