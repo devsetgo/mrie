@@ -1,5 +1,110 @@
 [
   {
+    "operation_id": "20261205_003033_009",
+    "timestamp": "2026-12-05T00:30:33.014884",
+    "version": "2026.12.05-002",
+    "files_updated": [
+      "/home/mike/mrie/makefile",
+      "/home/mike/mrie/pyproject.toml",
+      "/home/mike/mrie/src/__init__.py",
+      "/home/mike/mrie/deploy/docker-compose.yml"
+    ],
+    "backups": {
+      "/home/mike/mrie/makefile": "/home/mike/mrie/.bumpcalver/backups/20261205_003033_009_makefile",
+      "/home/mike/mrie/pyproject.toml": "/home/mike/mrie/.bumpcalver/backups/20261205_003033_009_pyproject.toml",
+      "/home/mike/mrie/src/__init__.py": "/home/mike/mrie/.bumpcalver/backups/20261205_003033_009___init__.py",
+      "/home/mike/mrie/deploy/docker-compose.yml": "/home/mike/mrie/.bumpcalver/backups/20261205_003033_009_docker-compose.yml"
+    },
+    "git_tag": false,
+    "git_commit": false,
+    "git_commit_hash": null,
+    "git_tag_name": null
+  },
+  {
+    "operation_id": "20261205_051507_107",
+    "timestamp": "2026-12-05T05:15:07.114381",
+    "version": "2026.12.05-001",
+    "files_updated": [
+      "/workspaces/mrie/makefile",
+      "/workspaces/mrie/pyproject.toml",
+      "/workspaces/mrie/src/__init__.py",
+      "/workspaces/mrie/deploy/docker-compose.yml"
+    ],
+    "backups": {
+      "/workspaces/mrie/makefile": "/workspaces/mrie/.bumpcalver/backups/20261205_051507_107_makefile",
+      "/workspaces/mrie/pyproject.toml": "/workspaces/mrie/.bumpcalver/backups/20261205_051507_108_pyproject.toml",
+      "/workspaces/mrie/src/__init__.py": "/workspaces/mrie/.bumpcalver/backups/20261205_051507_108___init__.py",
+      "/workspaces/mrie/deploy/docker-compose.yml": "/workspaces/mrie/.bumpcalver/backups/20261205_051507_108_docker-compose.yml"
+    },
+    "git_tag": false,
+    "git_commit": false,
+    "git_commit_hash": null,
+    "git_tag_name": null
+  },
+  {
+    "operation_id": "20261205_044712_919",
+    "timestamp": "2026-12-05T04:47:12.940771",
+    "version": "2026.12.04-009",
+    "files_updated": [
+      "/workspaces/mrie/makefile",
+      "/workspaces/mrie/pyproject.toml",
+      "/workspaces/mrie/src/__init__.py",
+      "/workspaces/mrie/deploy/docker-compose.yml"
+    ],
+    "backups": {
+      "/workspaces/mrie/makefile": "/workspaces/mrie/.bumpcalver/backups/20261205_044712_919_makefile",
+      "/workspaces/mrie/pyproject.toml": "/workspaces/mrie/.bumpcalver/backups/20261205_044712_919_pyproject.toml",
+      "/workspaces/mrie/src/__init__.py": "/workspaces/mrie/.bumpcalver/backups/20261205_044712_920___init__.py",
+      "/workspaces/mrie/deploy/docker-compose.yml": "/workspaces/mrie/.bumpcalver/backups/20261205_044712_920_docker-compose.yml"
+    },
+    "git_tag": true,
+    "git_commit": true,
+    "git_commit_hash": "171255250fb5c01016f707d4e95fda6fa8bc3063",
+    "git_tag_name": "2026.12.04-009"
+  },
+  {
+    "operation_id": "20261204_232509_696",
+    "timestamp": "2026-12-04T23:25:09.701905",
+    "version": "2026.12.04-008",
+    "files_updated": [
+      "/home/mike/mrie/makefile",
+      "/home/mike/mrie/pyproject.toml",
+      "/home/mike/mrie/src/__init__.py",
+      "/home/mike/mrie/deploy/docker-compose.yml"
+    ],
+    "backups": {
+      "/home/mike/mrie/makefile": "/home/mike/mrie/.bumpcalver/backups/20261204_232509_696_makefile",
+      "/home/mike/mrie/pyproject.toml": "/home/mike/mrie/.bumpcalver/backups/20261204_232509_696_pyproject.toml",
+      "/home/mike/mrie/src/__init__.py": "/home/mike/mrie/.bumpcalver/backups/20261204_232509_696___init__.py",
+      "/home/mike/mrie/deploy/docker-compose.yml": "/home/mike/mrie/.bumpcalver/backups/20261204_232509_696_docker-compose.yml"
+    },
+    "git_tag": false,
+    "git_commit": false,
+    "git_commit_hash": null,
+    "git_tag_name": null
+  },
+  {
+    "operation_id": "20261205_042309_553",
+    "timestamp": "2026-12-05T04:23:09.590359",
+    "version": "2026.12.04-007",
+    "files_updated": [
+      "/workspaces/mrie/makefile",
+      "/workspaces/mrie/pyproject.toml",
+      "/workspaces/mrie/src/__init__.py",
+      "/workspaces/mrie/deploy/docker-compose.yml"
+    ],
+    "backups": {
+      "/workspaces/mrie/makefile": "/workspaces/mrie/.bumpcalver/backups/20261205_042309_553_makefile",
+      "/workspaces/mrie/pyproject.toml": "/workspaces/mrie/.bumpcalver/backups/20261205_042309_554_pyproject.toml",
+      "/workspaces/mrie/src/__init__.py": "/workspaces/mrie/.bumpcalver/backups/20261205_042309_554___init__.py",
+      "/workspaces/mrie/deploy/docker-compose.yml": "/workspaces/mrie/.bumpcalver/backups/20261205_042309_554_docker-compose.yml"
+    },
+    "git_tag": true,
+    "git_commit": true,
+    "git_commit_hash": "668a9b374cd3b1056364c8d7a5d5bd0cc9c068df",
+    "git_tag_name": "2026.12.04-007"
+  },
+  {
     "operation_id": "20261204_224937_918",
     "timestamp": "2026-12-04T22:49:37.926166",
     "version": "2026.12.04-006",

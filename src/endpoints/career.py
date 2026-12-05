@@ -996,15 +996,39 @@ def _waiting_reason(status) -> str | None:
     """Why a queued assessment hasn't happened yet, in plain words."""
     if status is None or status.state == "completed":
         return None
+    if status.last_error_code == "output_limit":
+        return (
+            "The model's answer was cut off at its output limit, so it wasn't "
+            "retried. Raise CAREER_MAX_OUTPUT_TOKENS, then try again with Assess."
+        )
+    if status.last_error_code == "api_rejected":
+        return (
+            "The AI service rejected the request, so it wasn't retried. The "
+            "server log has the reason ('career qualification call failed')."
+        )
+    if status.state == "leased":
+        return "Being assessed now. Reload in a minute."
+    cause = _FAILURE_CAUSES.get(status.last_error_code, "")
     if status.state == "dead_letter":
-        return "The assessment failed after several tries. Try again with Assess."
+        return (
+            f"The assessment failed after several tries{cause}. Try again with Assess."
+        )
     try:
         return REFUSAL_MESSAGES[Refusal(status.last_error_code)]
     except ValueError:
         pass
     if status.state == "retry_wait":
-        return "The last attempt failed; it will be retried."
+        return f"The last attempt failed{cause}; it will be retried."
     return "Waiting to be assessed."
+
+
+# Why the last try failed, so the owner knows what to look for in the log.
+_FAILURE_CAUSES = {
+    "api_error": " (the AI service returned an error)",
+    "timeout": " (the AI service timed out)",
+    "invalid_output": " (the answer didn't match the expected format)",
+    "invalid_evidence": " (the answer cited evidence it wasn't given)",
+}
 
 
 @router.post(

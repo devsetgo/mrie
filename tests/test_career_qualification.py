@@ -13,6 +13,7 @@ import pathlib
 import re
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import Select, update
@@ -197,6 +198,15 @@ def _valid_output(envelope, ratings=RATINGS, cite_bad=False):
     )
 
 
+class FakeAPIError(Exception):
+    """Shaped like openai's APIStatusError: status_code and the JSON body."""
+
+    def __init__(self, status_code, message):
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = {"message": message, "type": "invalid_request_error"}
+
+
 class FakeModel:
     """Stands in for work_queue.call_model and records every envelope."""
 
@@ -212,8 +222,12 @@ class FakeModel:
         self.models.append(model)
         if self.mode == "error":
             raise RuntimeError("boom")
+        if self.mode == "rejected":
+            raise FakeAPIError(400, "Unsupported parameter: 'max_output_tokens'")
         if self.mode == "invalid_output":
             raise qualification.InvalidModelOutput("bad", 100, 50)
+        if self.mode == "output_limit":
+            raise qualification.OutputLimitReached("cut", 100, max_output_tokens)
         output = _valid_output(envelope, cite_bad=self.mode == "bad_evidence")
         return qualification.ModelAnswer(output, self.input_tokens, self.output_tokens)
 
@@ -544,6 +558,83 @@ def test_invalid_model_output_is_settled_with_its_tokens(approved, ai_on, fake):
     assert _rows(approved, CareerAssessments, admin) == []
 
 
+def test_invalid_output_page_names_the_cause(approved, ai_on, fake):
+    fake.mode = "invalid_output"
+    opp = _add(approved)
+    assert "didn&#39;t match the expected format" in _page(approved, opp)
+
+
+def test_rejected_request_is_not_retried(approved, ai_on, fake, user):
+    # A 400 comes back the same way every time: no retry, no charge.
+    fake.mode = "rejected"
+    opp = _add(approved)
+    assert len(fake.envelopes) == 1
+    ledger = _rows(approved, CareerUsageLedger, user.user_id)
+    assert [r.status for r in ledger] == ["released"]
+    item = _items(approved, user.user_id)[0]
+    assert (item.state, item.last_error_code) == ("dead_letter", "api_rejected")
+    assert "rejected the request" in _page(approved, opp)
+
+
+@pytest.mark.parametrize(
+    ("status", "permanent"), [(400, True), (404, True), (429, False), (500, False)]
+)
+def test_permanent_api_errors(status, permanent):
+    assert work_queue.is_permanent(FakeAPIError(status, "x")) is permanent
+    assert work_queue.is_permanent(RuntimeError("boom")) is False
+
+
+def test_api_error_detail_has_the_api_message():
+    detail = work_queue.api_error_detail(FakeAPIError(400, "Unknown model 'x'"))
+    assert detail == "FakeAPIError 400 Unknown model 'x'"
+
+
+def _stub_output():
+    stub = SimpleNamespace(paragraph_ids={"j1"}, fact_ids={"c1"})
+    return _valid_output(stub).model_dump()
+
+
+def test_validation_summary_names_fields_not_values():
+    raw = _stub_output()
+    raw["dimensions"][0]["dimension"] = "Confidential profile text"
+    with pytest.raises(ValueError) as caught:
+        QualificationOutput.model_validate(raw)
+    summary = qualification.validation_summary(caught.value)
+    assert summary == "dimensions.0.dimension: literal_error"
+    assert "Confidential" not in summary
+
+
+def test_over_long_text_is_clipped_not_rejected():
+    # The model isn't sent maxLength, so a long posting drew rationales just
+    # over it; rejecting them failed every (billed) retry the same way.
+    raw = _stub_output()
+    raw["dimensions"][0]["rationale"] = "x" * 900
+    raw["summary"] = "y" * 900
+    raw["questions"] = ["z" * 900]
+    output = QualificationOutput.model_validate(raw)
+    rationale = output.dimensions[0].rationale
+    assert len(rationale) == 500 and rationale.endswith("\u2026")
+    assert len(output.summary) == 600
+    assert len(output.questions[0]) == 500
+    short = _stub_output()
+    assert QualificationOutput.model_validate(short).summary == short["summary"]
+
+
+def test_output_limit_is_settled_and_not_retried(approved, ai_on, fake):
+    # A cut-off answer fails the same way on every retry, and each is billed.
+    fake.mode = "output_limit"
+    admin = _admin_id(approved)
+    opp = _add(approved)
+    assert len(fake.envelopes) == 1
+    ledger = _rows(approved, CareerUsageLedger, admin)
+    assert [r.status for r in ledger] == ["settled"]
+    item = _items(approved, admin)[0]
+    assert (item.state, item.last_error_code) == ("dead_letter", "output_limit")
+    assert _rows(approved, CareerAssessments, admin) == []
+    page = approved.get(f"/career/opportunities/{opp}")
+    assert "CAREER_MAX_OUTPUT_TOKENS" in page.text
+
+
 def test_api_error_releases_then_dead_letters_after_three_attempts(
     approved, ai_on, fake, user
 ):
@@ -719,21 +810,26 @@ class _Usage:
 
 
 class _Response:
-    def __init__(self, text):
+    def __init__(self, text, status="completed", reason=None):
         self.output_text = text
         self.usage = _Usage()
+        self.status = status
+        self.incomplete_details = (
+            type("Details", (), {"reason": reason})() if reason else None
+        )
 
 
 class _FakeClient:
     def __init__(self, text):
         self.calls = []
         self.text = text
+        self.status = ("completed", None)
         outer = self
 
         class Responses:
             async def create(self, **kwargs):
                 outer.calls.append(kwargs)
-                return _Response(outer.text)
+                return _Response(outer.text, *outer.status)
 
         self.responses = Responses()
 
@@ -766,14 +862,26 @@ def test_call_model_request_shape(monkeypatch):
     assert answer.output.summary == SUMMARY
 
 
-def test_call_model_overlong_summary_raises_with_usage(monkeypatch):
+def test_call_model_invalid_answer_raises_with_usage(monkeypatch):
     envelope = _envelope()
     data = json.loads(_valid_output(envelope).model_dump_json())
-    data["summary"] = "x" * 700
+    data["dimensions"][0]["dimension"] = "not-a-dimension"
     client = _FakeClient(json.dumps(data))
     monkeypatch.setattr(qualification, "require_client", lambda purpose: client)
 
     with pytest.raises(qualification.InvalidModelOutput) as caught:
+        asyncio.run(qualification.call_model("test-model", envelope, 999))
+    assert (caught.value.input_tokens, caught.value.output_tokens) == (321, 123)
+    assert str(caught.value) == "dimensions.0.dimension: literal_error"
+
+
+def test_call_model_cut_off_answer_raises_output_limit(monkeypatch):
+    envelope = _envelope()
+    client = _FakeClient('{"summary": "trunc')
+    client.status = ("incomplete", "max_output_tokens")
+    monkeypatch.setattr(qualification, "require_client", lambda purpose: client)
+
+    with pytest.raises(qualification.OutputLimitReached) as caught:
         asyncio.run(qualification.call_model("test-model", envelope, 999))
     assert (caught.value.input_tokens, caught.value.output_tokens) == (321, 123)
 
