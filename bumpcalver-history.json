@@ -1,5 +1,47 @@
 [
   {
+    "operation_id": "20261204_224937_918",
+    "timestamp": "2026-12-04T22:49:37.926166",
+    "version": "2026.12.04-006",
+    "files_updated": [
+      "/home/mike/mrie/makefile",
+      "/home/mike/mrie/pyproject.toml",
+      "/home/mike/mrie/src/__init__.py",
+      "/home/mike/mrie/deploy/docker-compose.yml"
+    ],
+    "backups": {
+      "/home/mike/mrie/makefile": "/home/mike/mrie/.bumpcalver/backups/20261204_224937_918_makefile",
+      "/home/mike/mrie/pyproject.toml": "/home/mike/mrie/.bumpcalver/backups/20261204_224937_918_pyproject.toml",
+      "/home/mike/mrie/src/__init__.py": "/home/mike/mrie/.bumpcalver/backups/20261204_224937_919___init__.py",
+      "/home/mike/mrie/deploy/docker-compose.yml": "/home/mike/mrie/.bumpcalver/backups/20261204_224937_919_docker-compose.yml"
+    },
+    "git_tag": false,
+    "git_commit": false,
+    "git_commit_hash": null,
+    "git_tag_name": null
+  },
+  {
+    "operation_id": "20261204_224152_755",
+    "timestamp": "2026-12-04T22:41:52.788439",
+    "version": "2026.12.04-005",
+    "files_updated": [
+      "/home/mike/mrie/makefile",
+      "/home/mike/mrie/pyproject.toml",
+      "/home/mike/mrie/src/__init__.py",
+      "/home/mike/mrie/deploy/docker-compose.yml"
+    ],
+    "backups": {
+      "/home/mike/mrie/makefile": "/home/mike/mrie/.bumpcalver/backups/20261204_224152_755_makefile",
+      "/home/mike/mrie/pyproject.toml": "/home/mike/mrie/.bumpcalver/backups/20261204_224152_757_pyproject.toml",
+      "/home/mike/mrie/src/__init__.py": "/home/mike/mrie/.bumpcalver/backups/20261204_224152_757___init__.py",
+      "/home/mike/mrie/deploy/docker-compose.yml": "/home/mike/mrie/.bumpcalver/backups/20261204_224152_757_docker-compose.yml"
+    },
+    "git_tag": true,
+    "git_commit": true,
+    "git_commit_hash": "691fed0a4e6edd43ecf20b47651a42a6655785c3",
+    "git_tag_name": "2026.12.04-005"
+  },
+  {
     "operation_id": "20261204_210904_576",
     "timestamp": "2026-12-04T21:09:04.582471",
     "version": "2026.12.04-004",
