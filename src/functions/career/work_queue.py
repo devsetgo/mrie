@@ -21,6 +21,8 @@ Failures:
   - spend refused (AI off, no model/price, paused, budget): back to pending
     for later, the attempt not counted;
   - an API error: retry_wait with backoff, dead_letter after MAX_ATTEMPTS;
+    a 4xx that would repeat (bad request, unknown model, bad key) goes
+    straight to dead_letter as api_rejected;
   - an invalid answer: billed and settled, then retried the same way.
 Today items run right after the request that queued them (a FastAPI
 background task). The scheduled worker CLI arrives in E4.
@@ -284,6 +286,37 @@ def is_timeout(exc: BaseException) -> bool:
     return type(exc).__name__ == "APITimeoutError"  # openai's, without importing it
 
 
+# 408 (timeout), 409 (conflict) and 429 (rate limit) can pass on a retry.
+_RETRYABLE_4XX = {408, 409, 429}
+
+
+def _status_code(exc: BaseException) -> int | None:
+    code = getattr(exc, "status_code", None)  # openai's APIStatusError
+    return code if isinstance(code, int) else None
+
+
+def is_permanent(exc: BaseException) -> bool:
+    """A 4xx the API will give again for the same request."""
+    code = _status_code(exc)
+    return code is not None and 400 <= code < 500 and code not in _RETRYABLE_4XX
+
+
+def api_error_detail(exc: BaseException) -> str:
+    """
+    The error class, HTTP status and the API's own message, for the log.
+    The message describes the request (a parameter, the model), not the
+    prompt, so it's safe to log; it's capped anyway.
+    """
+    parts = [type(exc).__name__]
+    if (code := _status_code(exc)) is not None:
+        parts.append(str(code))
+    body = getattr(exc, "body", None)
+    error = body.get("error", body) if isinstance(body, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    parts.append(str(message or exc)[:300])
+    return " ".join(parts)
+
+
 async def _retry_later(user_id: str, item_id: str, token: str, error_code: str) -> None:
     async with async_db.get_db_session() as session:
         attempts = (
@@ -315,6 +348,7 @@ class RunResult(StrEnum):
     RETRYING = "retrying"
     INPUTS_GONE = "inputs_gone"
     OUTPUT_LIMIT = "output_limit"
+    API_REJECTED = "api_rejected"
 
 
 async def run_item(user: ModuleUser, item_id: str) -> RunResult:
@@ -398,7 +432,7 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
         return RunResult.OUTPUT_LIMIT
     except InvalidModelOutput as bad:
         await spend.settle(reservation, bad.input_tokens, bad.output_tokens)
-        logger.warning("career qualification answer didn't match the schema")
+        logger.warning(f"career qualification answer didn't match the schema: {bad}")
         await _retry_later(uid, item_id, token, "invalid_output")
         return RunResult.RETRYING
     except Exception as exc:  # the API: network, rate limit, server error
@@ -410,7 +444,14 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
             await _retry_later(uid, item_id, token, "timeout")
             return RunResult.RETRYING
         await spend.release(reservation, "api_error")
-        logger.warning(f"career qualification call failed: {type(exc).__name__}")
+        logger.warning(f"career qualification call failed: {api_error_detail(exc)}")
+        if is_permanent(exc):
+            # A rejected request (bad parameter, unknown model, bad key) is
+            # rejected the same way every time: retrying only hides it.
+            await _finish(
+                uid, item_id, token, state="dead_letter", last_error_code="api_rejected"
+            )
+            return RunResult.API_REJECTED
         await _retry_later(uid, item_id, token, "api_error")
         return RunResult.RETRYING
     cost = await spend.settle(reservation, answer.input_tokens, answer.output_tokens)

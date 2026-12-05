@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from openai.lib._pydantic import to_strict_json_schema
+from pydantic import ValidationError
 
 from ..ai import require_client
 from .policy_domain import SearchPolicyV1
@@ -259,6 +260,24 @@ async def call_model(
         )
     try:
         output = QualificationOutput.model_validate_json(response.output_text)
-    except ValueError as exc:
-        raise InvalidModelOutput(str(exc)[:200], input_tokens, output_tokens) from exc
+    except ValidationError as exc:
+        raise InvalidModelOutput(
+            validation_summary(exc), input_tokens, output_tokens
+        ) from exc
     return ModelAnswer(output, input_tokens, output_tokens)
+
+
+def validation_summary(exc: ValidationError, limit: int = 5) -> str:
+    """
+    Where and why the answer failed (e.g. "dimensions.2.rationale:
+    string_too_long"), for the log. Never the values: they hold job and
+    profile text.
+    """
+    errors = exc.errors(include_input=False, include_url=False)
+    parts = [
+        f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['type']}"
+        for e in errors[:limit]
+    ]
+    if len(errors) > limit:
+        parts.append(f"+{len(errors) - limit} more")
+    return "; ".join(parts)

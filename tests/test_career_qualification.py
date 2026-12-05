@@ -13,6 +13,7 @@ import pathlib
 import re
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import Select, update
@@ -197,6 +198,15 @@ def _valid_output(envelope, ratings=RATINGS, cite_bad=False):
     )
 
 
+class FakeAPIError(Exception):
+    """Shaped like openai's APIStatusError: status_code and the JSON body."""
+
+    def __init__(self, status_code, message):
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = {"message": message, "type": "invalid_request_error"}
+
+
 class FakeModel:
     """Stands in for work_queue.call_model and records every envelope."""
 
@@ -212,6 +222,8 @@ class FakeModel:
         self.models.append(model)
         if self.mode == "error":
             raise RuntimeError("boom")
+        if self.mode == "rejected":
+            raise FakeAPIError(400, "Unsupported parameter: 'max_output_tokens'")
         if self.mode == "invalid_output":
             raise qualification.InvalidModelOutput("bad", 100, 50)
         if self.mode == "output_limit":
@@ -544,6 +556,49 @@ def test_invalid_model_output_is_settled_with_its_tokens(approved, ai_on, fake):
     item = _items(approved, admin)[0]
     assert (item.state, item.last_error_code) == ("retry_wait", "invalid_output")
     assert _rows(approved, CareerAssessments, admin) == []
+
+
+def test_invalid_output_page_names_the_cause(approved, ai_on, fake):
+    fake.mode = "invalid_output"
+    opp = _add(approved)
+    assert "didn&#39;t match the expected format" in _page(approved, opp)
+
+
+def test_rejected_request_is_not_retried(approved, ai_on, fake, user):
+    # A 400 comes back the same way every time: no retry, no charge.
+    fake.mode = "rejected"
+    opp = _add(approved)
+    assert len(fake.envelopes) == 1
+    ledger = _rows(approved, CareerUsageLedger, user.user_id)
+    assert [r.status for r in ledger] == ["released"]
+    item = _items(approved, user.user_id)[0]
+    assert (item.state, item.last_error_code) == ("dead_letter", "api_rejected")
+    assert "rejected the request" in _page(approved, opp)
+
+
+@pytest.mark.parametrize(
+    ("status", "permanent"), [(400, True), (404, True), (429, False), (500, False)]
+)
+def test_permanent_api_errors(status, permanent):
+    assert work_queue.is_permanent(FakeAPIError(status, "x")) is permanent
+    assert work_queue.is_permanent(RuntimeError("boom")) is False
+
+
+def test_api_error_detail_has_the_api_message():
+    detail = work_queue.api_error_detail(FakeAPIError(400, "Unknown model 'x'"))
+    assert detail == "FakeAPIError 400 Unknown model 'x'"
+
+
+def test_validation_summary_names_fields_not_values():
+    secret = "Confidential profile text " * 40
+    stub = SimpleNamespace(paragraph_ids={"j1"}, fact_ids={"c1"})
+    raw = _valid_output(stub).model_dump()
+    raw["dimensions"][0]["rationale"] = secret
+    with pytest.raises(ValueError) as caught:
+        QualificationOutput.model_validate(raw)
+    summary = qualification.validation_summary(caught.value)
+    assert summary == "dimensions.0.rationale: string_too_long"
+    assert "Confidential" not in summary
 
 
 def test_output_limit_is_settled_and_not_retried(approved, ai_on, fake):
