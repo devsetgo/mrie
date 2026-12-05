@@ -1,0 +1,106 @@
+{% extends "base_app.html" %}
+{% block page_title %}Email alerts{% endblock %}
+{% block page_head_title %}Email alerts{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / Email alerts{% endblock %}
+{% block body %}
+{% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
+{% if not email_on %}
+<div class="alert alert-secondary">Email is switched off on this site (CAREER_EMAIL_ENABLED). You can still see alerts on the <a href="/career">dashboard</a>.</div>
+{% endif %}
+<p class="text-muted">Get an email when there's a new high-priority match, and optionally a daily summary. Emails never name the job, employer or salary: they say there's something new and link to this site, where you sign in to see it.</p>
+
+<div class="card mb-4">
+  <div class="card-header">Your address</div>
+  <div class="card-body">
+    <p class="small text-muted mb-3">
+      {% if status.sending_from %}Emails come from <strong>{{ status.sending_from }}</strong>. If one doesn't arrive within a few minutes, check your Junk folder.{% else %}Sending email isn't set up on this site.{% endif %}
+    </p>
+    {% if status.address %}
+    <p class="mb-2">
+      <strong>{{ status.address }}</strong>
+      {% if status.verified %}<span class="badge bg-success">confirmed</span>{% else %}<span class="badge bg-warning text-dark">not confirmed</span>{% endif %}
+    </p>
+    {% endif %}
+    {% if status.last_send_result %}
+    <p class="small mb-2">
+      Last email you asked for:
+      {% if status.last_send_result == 'accepted' %}<span class="text-success">accepted by the mail service</span>{% else %}<span class="text-danger">not sent ({{ error_labels.get(status.last_send_result, error_labels['other']) | lower }})</span>{% endif %}
+    </p>
+    {% endif %}
+    {% if status.address and not status.verified %}
+    <div class="border rounded p-3 mb-3">
+      {% if status.code_pending %}
+      <p class="mb-2">Enter the 6-digit code from the <strong>newest</strong> email sent to {{ status.address }}{% if status.code_sent_at %} at {{ status.code_sent_at.strftime('%H:%M') }} UTC{% endif %}. Earlier codes no longer work. It expires at {{ status.code_expires_at.strftime('%H:%M') }} UTC; {{ status.attempts_left }} {{ 'try' if status.attempts_left == 1 else 'tries' }} left.</p>
+      {{ code_html | safe }}
+      {% else %}
+      <p class="mb-2">The code for {{ status.address }} has expired or was used up. Ask for a new one.</p>
+      {% endif %}
+      <div class="d-flex flex-wrap gap-2 align-items-center mt-3">
+        <form method="post" action="/career/email/resend">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn btn-outline-primary btn-sm"{% if status.resend_in %} disabled{% endif %}>Resend code</button>
+        </form>
+        <form method="post" action="/career/email/remove">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn btn-outline-secondary btn-sm">Start over</button>
+        </form>
+        {% if status.resend_in %}<span class="small text-muted">You can ask for another email in {{ status.resend_in }} seconds (reload the page).</span>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+    <p class="small text-muted mb-1">{% if status.verified %}To use a different address, enter it here; it must be confirmed again.{% else %}Enter your address and we'll email it a code.{% endif %}</p>
+    {{ address_html | safe }}
+    {% if status.verified %}
+    <form method="post" action="/career/email/remove" class="mt-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-outline-danger btn-sm">Remove address and stop all email</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if status.verified %}
+<div class="card mb-4">
+  <div class="card-header">What to send</div>
+  <div class="card-body">
+    <p class="text-muted small">Hours are in your time zone ({{ timezone }}). Quiet hours hold email until they end; the daily summary is only sent when it has something in it.</p>
+    {{ prefs_html | safe }}
+    <form method="post" action="/career/email/test" class="mt-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-outline-primary btn-sm">Send a test email</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span>Recent email</span>
+    {% if deliveries | selectattr('state', 'equalto', 'failed') | list %}
+    <form method="post" action="/career/email/retry">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-link btn-sm p-0">Retry failed</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if deliveries %}
+  <div class="table-responsive">
+    <table class="table table-sm mb-0">
+      <thead><tr><th scope="col">Queued (UTC)</th><th scope="col">What</th><th scope="col">Status</th><th scope="col">Note</th></tr></thead>
+      <tbody>
+        {% for d in deliveries %}
+        <tr>
+          <td class="small">{{ d.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td>{{ event_labels.get(d.event_type, d.event_type) }}</td>
+          <td>{{ state_labels.get(d.state, d.state) }}{% if d.delivered_at and d.state == 'sent' %} <span class="text-muted small">{{ d.delivered_at.strftime('%H:%M') }}</span>{% endif %}</td>
+          <td class="small text-muted">{% if d.last_error_code %}{{ error_labels.get(d.last_error_code, error_labels['other']) }}{% if d.attempts %} (tried {{ d.attempts }}×){% endif %}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body text-muted">Nothing sent yet.</div>
+  {% endif %}
+</div>
+{% endblock %}

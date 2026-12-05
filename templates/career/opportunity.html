@@ -1,0 +1,186 @@
+{% extends "base_app.html" %}
+{% set o = detail.row %}
+{% block page_title %}{{ o.title }}{% endblock %}
+{% block page_head_title %}{{ o.title }}{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/opportunities">Opportunities</a> / {{ o.title }}{% endblock %}
+{% block body %}
+{% if message %}
+<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>
+{% endif %}
+{% if o.completeness != 'complete' %}
+<div class="alert alert-warning">
+  <strong>Incomplete.</strong> {{ o.incomplete_reason or 'Missing details.' }}
+  It won't be assessed until it's complete.
+</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-body">
+    <dl class="row mb-0">
+      <dt class="col-sm-3">Employer</dt><dd class="col-sm-9">{{ o.company or ('Hidden by the listing' if o.company_confidential else 'Unknown') }}</dd>
+      <dt class="col-sm-3">Location</dt><dd class="col-sm-9">{{ o.location_text or 'Unknown' }} &middot; work mode: {{ o.remote_mode }}</dd>
+      {% if o.requisition_id %}<dt class="col-sm-3">Requisition</dt><dd class="col-sm-9">{{ o.requisition_id }}</dd>{% endif %}
+      <dt class="col-sm-3">Posted</dt>
+      <dd class="col-sm-9">{% if o.posted_at %}{{ o.posted_at.strftime('%Y-%m-%d') }} <span class="text-muted">(from {{ 'the posting' if o.posted_date_source == 'posting' else 'you' }})</span>{% else %}Unknown{% endif %}</dd>
+      {% if o.availability_state == 'possibly_closed' %}<dt class="col-sm-3">Availability</dt><dd class="col-sm-9 text-warning">May have closed: the employer's board stopped listing it. Your applications are unchanged.</dd>
+      {% elif o.availability_state == 'open' %}<dt class="col-sm-3">Availability</dt><dd class="col-sm-9">Listed on the employer's board</dd>{% endif %}
+      <dt class="col-sm-3">First seen (UTC)</dt><dd class="col-sm-9">{{ o.first_seen_at.strftime('%Y-%m-%d %H:%M') }}</dd>
+      {% if o.canonical_url %}<dt class="col-sm-3">Posting</dt><dd class="col-sm-9 text-break"><a href="{{ o.canonical_url | safe_href }}" rel="noopener noreferrer nofollow" target="_blank">{{ o.canonical_url }}</a></dd>{% endif %}
+    </dl>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span>Applications</span>
+    <a class="btn btn-primary btn-sm" href="/career/applications/new?opportunity={{ o.pkid }}"><i class="fa-solid fa-paper-plane fa-fw me-1"></i>Record application</a>
+  </div>
+  <div class="card-body">
+    {% if applications %}
+    <ul class="mb-0">{% for a in applications %}<li><a href="/career/applications/{{ a.pkid }}">{{ stages.get(a.stage, a.stage) }}</a>{% if a.submitted_at %}, applied {{ a.submitted_at.strftime('%Y-%m-%d') }}{% endif %}{% if a.resume_label %} with “{{ a.resume_label }}”{% endif %}</li>{% endfor %}</ul>
+    {% else %}
+    <p class="mb-0 text-muted small">Not applied. Apply on the employer's site, then record it here.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header">Your decision: <strong>{{ review_labels.get(o.review_state, o.review_state) }}</strong></div>
+  <div class="card-body">
+    <div class="d-flex flex-wrap gap-2 mb-2">
+      {% macro review(action, label, style) %}
+      <form method="post" action="/career/opportunities/{{ o.pkid }}/review">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="{{ action }}">
+        <button type="submit" class="btn btn-{{ style }} btn-sm">{{ label }}</button>
+      </form>
+      {% endmacro %}
+      {% if o.review_state != 'shortlisted' %}{{ review('shortlist', 'Shortlist', 'success') }}{% endif %}
+      {% if o.review_state not in ('reviewed', 'dismissed') %}{{ review('reviewed', 'Mark reviewed', 'outline-secondary') }}{% endif %}
+      {% if o.review_state != 'new' %}{{ review('reopen', 'Reopen', 'outline-primary') }}{% endif %}
+    </div>
+    {% if o.review_state != 'dismissed' %}
+    <form method="post" action="/career/opportunities/{{ o.pkid }}/review" class="row g-2 align-items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="dismiss">
+      <div class="col-sm-8">
+        <label class="form-label small" for="dismiss-reason">Dismiss, because</label>
+        <input class="form-control form-control-sm" id="dismiss-reason" name="reason" maxlength="500" required placeholder="e.g. scope too small, wrong industry">
+      </div>
+      <div class="col-sm-4"><button type="submit" class="btn btn-outline-danger btn-sm">Dismiss</button></div>
+    </form>
+    {% endif %}
+    {% if history %}
+    <ul class="small text-muted mt-3 mb-0">
+      {% for h in history %}
+      <li>{{ h.event_at.strftime('%Y-%m-%d %H:%M') }} UTC: {{ review_labels.get(h.from_state, h.from_state) }} → {{ review_labels.get(h.to_state, h.to_state) }}{% if h.reason %} ({{ h.reason }}){% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</div>
+
+{% set tier_style = {'high': 'success', 'high_investigate': 'success', 'review': 'warning', 'low': 'secondary', 'excluded': 'dark'} %}
+{% set tier_label = {'high': 'High priority', 'high_investigate': 'High priority, investigate', 'review': 'Review', 'low': 'Low', 'excluded': 'Excluded'} %}
+<div class="card mb-4">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span>Assessment</span>
+    {% if o.completeness == 'complete' %}
+    <form method="post" action="/career/opportunities/{{ o.pkid }}/assess">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-scale-balanced fa-fw me-1"></i>Assess</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    {% if waiting %}<p class="text-muted small">{{ waiting }}</p>{% endif %}
+    {% if assessment %}
+    {% set a = assessment.output %}
+    {% if not assessment.current %}<p class="small text-warning">Made before your latest profile, policy or posting text changed. Assess again for a current result.</p>{% endif %}
+    <p class="mb-2">
+      <span class="badge bg-{{ tier_style[assessment.priority] }} fs-6">{{ tier_label[assessment.priority] }}</span>
+      <span class="ms-2">Fit <strong>{{ assessment.fit if assessment.fit is not none else '—' }}</strong> &middot; evidence coverage <strong>{{ assessment.coverage }}%</strong></span>
+    </p>
+    <p class="small text-muted">Fit is a heuristic from rated evidence, not a chance of being hired. Coverage is how much of the weighting had evidence to rate.</p>
+    <p>{{ a.summary }}</p>
+    {% if assessment.reasons %}
+    <div class="alert alert-{{ 'dark' if assessment.eligibility == 'explicit_barrier' else 'warning' }} py-2">
+      <strong>{{ 'Ruled out by your policy' if assessment.eligibility == 'explicit_barrier' else 'To check' }}:</strong>
+      <ul class="mb-0">{% for r in assessment.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    <div class="table-responsive">
+      <table class="table table-sm align-middle">
+        <thead><tr><th scope="col">Dimension</th><th scope="col">Match (0–4)</th><th scope="col">Why</th><th scope="col">Evidence</th></tr></thead>
+        <tbody>
+          {% for d in a.dimensions %}
+          <tr>
+            <td>{{ dimension_labels.get(d.dimension, d.dimension) }}</td>
+            <td>{{ d.match if d.match is not none else 'no evidence' }} <span class="text-muted small">({{ d.confidence }})</span></td>
+            <td class="small">{{ d.rationale }}</td>
+            <td class="small">{% for j in d.job_evidence_ids %}<a href="#{{ j }}">{{ j }}</a> {% endfor %}{% for f in d.profile_fact_ids %}<span class="text-muted">{{ f }}</span> {% endfor %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="small"><strong>Scope:</strong> {{ a.scope.relative_level }}. {{ a.scope.relative_level_rationale }}</p>
+    {% if a.job_requirements.mandatory_requirements %}
+    <h3 class="h6">Stated requirements</h3>
+    <ul class="small">{% for m in a.job_requirements.mandatory_requirements %}<li><strong>{{ m.match.replace('_', ' ') }}</strong>: {{ m.requirement }}{% for j in m.job_evidence_ids %} <a href="#{{ j }}">{{ j }}</a>{% endfor %}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if a.differentiators %}<h3 class="h6">Strengths</h3><ul class="small">{% for c in a.differentiators %}<li>{{ c.claim }}</li>{% endfor %}</ul>{% endif %}
+    {% if a.barriers %}<h3 class="h6">Concerns</h3><ul class="small">{% for b in a.barriers %}<li>{{ b.claim }} <span class="text-muted">({{ b.severity }})</span></li>{% endfor %}</ul>{% endif %}
+    {% if a.questions %}<h3 class="h6">Questions to ask</h3><ul class="small">{% for q in a.questions %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
+    {% if a.resume_variant_suggestion %}<p class="small">Suggested résumé: {{ a.resume_variant_suggestion }}</p>{% endif %}
+    <p class="small text-muted mb-0">{{ assessment.model }}, {{ assessment.created_at.strftime('%Y-%m-%d %H:%M') if assessment.created_at else '' }} UTC.</p>
+    {% elif not waiting %}
+    <p class="mb-0 text-muted">Not assessed yet.{% if o.completeness == 'complete' %} Press Assess, once your profile and search policy are approved.{% endif %}</p>
+    {% endif %}
+  </div>
+</div>
+
+{% if detail.possible_duplicates %}
+<div class="alert alert-info">
+  <strong>Possibly the same job:</strong> you have
+  {% for d in detail.possible_duplicates %}<a href="/career/opportunities/{{ d.pkid }}">another “{{ d.title }}”</a>{{ ', ' if not loop.last }}{% endfor %}
+  at this employer. They're kept separate: employers often post the same title for different roles or places.
+</div>
+{% endif %}
+
+{% if describe_html %}
+<div class="card mb-4">
+  <div class="card-header">Add the missing details</div>
+  {# Library output: it escapes every value it renders. #}
+  <div class="card-body">{{ describe_html | safe }}</div>
+</div>
+{% endif %}
+
+{% if detail.paragraphs %}
+<div class="card mb-4">
+  <div class="card-header">
+    Description{% if detail.snapshot_captured_at %} <span class="text-muted small">captured {{ detail.snapshot_captured_at.strftime('%Y-%m-%d %H:%M') }} UTC</span>{% endif %}
+  </div>
+  <div class="card-body">
+    {% if detail.snapshot_truncated %}<p class="small text-warning">Very long posting: only the first part was kept.</p>{% endif %}
+    {# Plain text only; external HTML is never rendered. The ids are what assessments cite. #}
+    {% for p in detail.paragraphs %}
+    <p id="{{ p.id }}"><span class="badge bg-light text-muted me-2">{{ p.id }}</span>{{ p.text }}</p>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header">Found through</div>
+  <ul class="list-group list-group-flush">
+    {% for s in detail.sources %}
+    <li class="list-group-item small">
+      {{ s.source_label }} &middot; {{ 'pasted' if s.source_type == 'manual_paste' else 'by URL' }}
+      {% if s.fetch_status == 'failed' %}<span class="text-warning">(page couldn't be read)</span>{% endif %}
+      &middot; first {{ s.discovered_at.strftime('%Y-%m-%d') }}, last {{ s.last_seen_at.strftime('%Y-%m-%d') }}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endblock %}

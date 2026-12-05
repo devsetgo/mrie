@@ -229,13 +229,11 @@ def parse_page(html: str, url: str) -> PageContent:
     )
 
 
-async def _page_from_response(
-    response: httpx.Response, current: str
-) -> Optional[PageContent]:
+async def _read_html(response: httpx.Response, current: str) -> Optional[str]:
     """
-    Turns the final (non-redirect) response of a fetch into a PageContent,
-    or None for an error status or a non-HTML body. The body is read at most
-    MAX_BYTES, so a huge page costs a bounded amount of memory.
+    The body of the final (non-redirect) response as text, or None for an
+    error status or a non-HTML body. Read at most MAX_BYTES, so a huge page
+    costs a bounded amount of memory.
     """
     if response.status_code >= 400:
         logger.info(f"Fetch of {current} returned {response.status_code}")
@@ -252,19 +250,19 @@ async def _page_from_response(
         if len(body) >= MAX_BYTES:
             break
 
-    html = bytes(body[:MAX_BYTES]).decode(
+    return bytes(body[:MAX_BYTES]).decode(
         response.encoding or "utf-8", errors="replace"
     )
-    return parse_page(html, url=current)
 
 
-async def fetch_page(
+async def fetch_html(
     url: str, transport: Optional[httpx.AsyncBaseTransport] = None
-) -> Optional[PageContent]:
+) -> Optional[tuple[str, str]]:
     """
-    Returns the page's content, or None when it can't or mustn't be fetched
-    (unsafe address, error status, not HTML, network failure). Never raises:
-    callers fall back to describing the link from its URL alone.
+    (final URL, HTML) for a public page, or None when it can't or mustn't be
+    fetched (unsafe address on any hop, error status, not HTML, network
+    failure). Never raises. Every redirect hop is checked with
+    resolve_public_ip() and connected to the address it validated.
 
     `transport` exists for tests (httpx.MockTransport).
     """
@@ -297,7 +295,8 @@ async def fetch_page(
                         current = str(httpx.URL(current).join(location))
                         continue
 
-                    return await _page_from_response(response, current)
+                    html = await _read_html(response, current)
+                    return None if html is None else (current, html)
 
             logger.info(f"Too many redirects fetching {url}")
             return None
@@ -305,3 +304,18 @@ async def fetch_page(
         # LookupError: an unknown charset in the Content-Type header.
         logger.info(f"Could not fetch {url}: {exc!r}")
         return None
+
+
+async def fetch_page(
+    url: str, transport: Optional[httpx.AsyncBaseTransport] = None
+) -> Optional[PageContent]:
+    """
+    Returns the page's content, or None when it can't or mustn't be fetched
+    (see fetch_html). Never raises: callers fall back to describing the link
+    from its URL alone.
+    """
+    fetched = await fetch_html(url, transport=transport)
+    if fetched is None:
+        return None
+    final_url, html = fetched
+    return parse_page(html, url=final_url)

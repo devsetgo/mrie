@@ -41,6 +41,7 @@ from sqlalchemy import Select, insert, update
 
 from ..db_tables import AboutImages, AboutPage
 from ..functions import ai
+from ..functions.csrf import require_csrf
 from ..functions.db_guards import is_db_error, safe_record
 from ..functions.login_required import check_login
 from ..functions.resume_text import (
@@ -51,6 +52,9 @@ from ..functions.resume_text import (
 from ..resources import db_ops, templates
 
 router = APIRouter()
+# Every POST: logged in first (a logged-out user gets the login redirect,
+# not a 403), then the form's CSRF token.
+LOGGED_IN_POST = [Depends(check_login), Depends(require_csrf)]
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
@@ -122,7 +126,7 @@ async def edit_about_form(request: Request, user_info: dict = Depends(check_logi
     )
 
 
-@router.post("/edit")
+@router.post("/edit", dependencies=LOGGED_IN_POST)
 async def save_about(request: Request, user_info: dict = Depends(check_login)):
     form = await request.form()
     content = form.get("content", "")
@@ -134,7 +138,7 @@ async def save_about(request: Request, user_info: dict = Depends(check_login)):
     return RedirectResponse(url="/about", status_code=303)
 
 
-@router.post("/upload-image")
+@router.post("/upload-image", dependencies=LOGGED_IN_POST)
 async def upload_about_image(
     file_to_upload: UploadFile = File(..., alias="fileToUpload"),
     user_info: dict = Depends(check_login),
@@ -175,7 +179,7 @@ async def upload_about_image(
     return JSONResponse({"success": True, "url": f"/about/images/{image_id}"})
 
 
-@router.post("/generate-from-resume")
+@router.post("/generate-from-resume", dependencies=LOGGED_IN_POST)
 async def generate_from_resume(
     resume_file: UploadFile | None = File(None),
     resume_text: str = Form(""),

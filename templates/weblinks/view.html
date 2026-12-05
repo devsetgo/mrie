@@ -111,7 +111,7 @@
                         class="fa-solid fa-pen-to-square fa-lg text-white"></i></a>
                     {% endif %}
                     {% if request.session.is_admin is true %}
-                    <form method="post" action="/weblinks/update/{{weblink.pkid}}" class="d-inline">
+                    <form method="post" action="/weblinks/update/{{weblink.pkid}}" class="d-inline">{{ csrf_field() }}
                         <button type="submit" class="btn {{ 'btn-danger' if weblink.ai_fix else 'btn-success' }} ms-2"
                             title="Send to AI Fix">
                             <i class="fa-solid fa-robot fa-lg text-white"></i>

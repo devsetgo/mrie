@@ -92,3 +92,23 @@ def decrypt_text(text: bytes) -> str:
         logger.error(f"Exception type: {type(e).__name__}")
         logger.error(f"Traceback: {traceback.format_exc()}")
         raise DecryptionError(error)  # Raise a DecryptionError with the error message
+
+
+def encrypt_bytes(data: bytes) -> bytes:
+    """
+    Encrypts binary data (an uploaded file) with the same Fernet key as
+    encrypt_text. Fernet is authenticated (AES-128-CBC + HMAC-SHA256), so a
+    changed token fails to decrypt rather than returning altered bytes.
+    """
+    try:
+        return pipe.encrypt(data)
+    except Exception as e:  # pragma: no cover
+        raise EncryptionError(f"Encryption failed: {type(e).__name__}") from e
+
+
+def decrypt_bytes(token: bytes) -> bytes:
+    """Inverse of encrypt_bytes. A wrong key or altered token raises DecryptionError."""
+    try:
+        return pipe.decrypt(token)
+    except Exception as e:
+        raise DecryptionError(f"Decryption failed: {type(e).__name__}") from e

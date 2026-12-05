@@ -159,7 +159,7 @@
             </nav>
             <div class="auth-link">
                 {% if request.session.user_identifier %}
-                <form method="post" action="/users/logout">
+                <form method="post" action="/users/logout">{{ csrf_field() }}
                     <button type="submit"><i class="fa-solid fa-right-from-bracket"></i> Logout</button>
                 </form>
                 {% else %}

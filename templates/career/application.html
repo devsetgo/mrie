@@ -1,0 +1,59 @@
+{% extends "base_app.html" %}
+{% set a = app.row %}
+{% block page_title %}Application: {{ a.title }}{% endblock %}
+{% block page_head_title %}{{ a.title }}{% if a.company %}, {{ a.company }}{% endif %}{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/applications">Applications</a> / {{ a.title }}{% endblock %}
+{% block body %}
+{% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
+<div class="card mb-4">
+  <div class="card-body">
+    <dl class="row mb-3">
+      <dt class="col-sm-3">Stage</dt><dd class="col-sm-9"><strong>{{ stages.get(a.stage, a.stage) }}</strong></dd>
+      <dt class="col-sm-3">Applied</dt><dd class="col-sm-9">{{ a.submitted_at.strftime('%Y-%m-%d') if a.submitted_at else 'Not submitted yet' }} &middot; {{ channels.get(a.channel, a.channel) }}{% if a.attempt_no > 1 %} &middot; attempt {{ a.attempt_no }}{% endif %}</dd>
+      <dt class="col-sm-3">Résumé sent</dt><dd class="col-sm-9">{{ a.resume_label or 'Not recorded' }}</dd>
+      {% if app.confirmation %}<dt class="col-sm-3">Confirmation</dt><dd class="col-sm-9">{{ app.confirmation }}</dd>{% endif %}
+      <dt class="col-sm-3">Next follow-up</dt><dd class="col-sm-9">{{ a.next_followup_at.strftime('%Y-%m-%d') if a.next_followup_at else 'None set' }}</dd>
+      <dt class="col-sm-3">The job</dt><dd class="col-sm-9"><a href="/career/opportunities/{{ a.opportunity_id }}">Open the posting</a></dd>
+      {% if app.notes %}<dt class="col-sm-3">Notes</dt><dd class="col-sm-9">{{ app.notes }}</dd>{% endif %}
+    </dl>
+    <form method="post" action="/career/applications/{{ a.pkid }}/stage" class="row g-2 align-items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="revision" value="{{ a.revision }}">
+      <div class="col-sm-4">
+        <label class="form-label small" for="stage">Move to stage</label>
+        <select class="form-select form-select-sm" id="stage" name="stage">
+          {% for key, label in stages.items() %}<option value="{{ key }}"{{ ' selected' if key == a.stage else '' }}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-6">
+        <label class="form-label small" for="stage-note">Note (optional)</label>
+        <input class="form-control form-control-sm" id="stage-note" name="note" maxlength="2000">
+      </div>
+      <div class="col-sm-2"><button type="submit" class="btn btn-primary btn-sm">Update</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header">Add to the timeline</div>
+  {# Library output: it escapes every value it renders. #}
+  <div class="card-body">{{ event_html | safe }}</div>
+</div>
+
+<div class="card">
+  <div class="card-header">Timeline</div>
+  <ul class="list-group list-group-flush">
+    {% for e in app.timeline %}
+    <li class="list-group-item small">
+      <span class="text-muted">{{ e.event_at.strftime('%Y-%m-%d') }}</span>
+      {% if e.kind == 'stage' %}
+        <strong>{{ stages.get(e.to_stage, e.to_stage) }}</strong>{% if e.from_stage %} <span class="text-muted">(from {{ stages.get(e.from_stage, e.from_stage) }})</span>{% endif %}
+      {% else %}
+        <strong>{{ event_kinds.get(e.kind, e.kind) }}</strong>{% if e.with_whom %} with {{ e.with_whom }}{% endif %}
+      {% endif %}
+      {% if e.summary %}: {{ e.summary }}{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endblock %}

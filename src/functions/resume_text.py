@@ -16,6 +16,8 @@ Author:
 import io
 import re
 import zipfile
+from dataclasses import dataclass
+from typing import Literal
 from xml.etree import ElementTree
 
 try:
@@ -40,10 +42,10 @@ class ResumeReadError(ValueError):
     """The upload couldn't be turned into text; the message is user-facing."""
 
 
-def _from_pdf(data: bytes) -> str:
+def _from_pdf(data: bytes) -> tuple[str, bool]:
     """
-    Text of the first _MAX_PDF_PAGES pages. Raises ResumeReadError when pypdf
-    is missing or the file can't be parsed.
+    Text of the first _MAX_PDF_PAGES pages, and whether pages were left out.
+    Raises ResumeReadError when pypdf is missing or the file can't be parsed.
     """
     if PdfReader is None:
         raise ResumeReadError(
@@ -53,7 +55,8 @@ def _from_pdf(data: bytes) -> str:
     try:
         reader = PdfReader(io.BytesIO(data))
         pages = reader.pages[:_MAX_PDF_PAGES]
-        return "\n".join((page.extract_text() or "") for page in pages)
+        text = "\n".join((page.extract_text() or "") for page in pages)
+        return text, len(reader.pages) > _MAX_PDF_PAGES
     except (PdfReadError, ValueError, KeyError) as ex:
         # pypdf raises KeyError/ValueError from deep inside its parser for
         # some malformed files instead of PdfReadError; all of them mean
@@ -106,19 +109,28 @@ def _from_text(data: bytes) -> str:
 
 def _tidy(text: str) -> str:
     """
-    Normalizes line endings and runs of whitespace, collapses blank-line
-    runs, and caps the result at MAX_RESUME_CHARS.
+    Normalizes line endings and runs of whitespace and collapses blank-line
+    runs. read_resume() applies the MAX_RESUME_CHARS cap.
     """
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"[ \t ]+", " ", text)
     text = re.sub(r"\n\s*\n+", "\n\n", text)
-    return text.strip()[:MAX_RESUME_CHARS]
+    return text.strip()
 
 
-def extract_resume_text(filename: str, data: bytes) -> str:
+@dataclass(frozen=True)
+class ExtractedResume:
+    text: str
+    # Pages or characters were left out (over _MAX_PDF_PAGES or
+    # MAX_RESUME_CHARS). The career module records it; About ignores it.
+    truncated: bool
+    kind: Literal["pdf", "docx", "text"]
+
+
+def read_resume(filename: str, data: bytes) -> ExtractedResume:
     """
-    Returns the résumé's text, whitespace-tidied and capped at
-    MAX_RESUME_CHARS.
+    The résumé's text (whitespace-tidied, capped at MAX_RESUME_CHARS), its
+    format, and whether anything was cut off.
 
     The format is chosen from the file's own signature first, then its
     extension, never the client-sent content type, which browsers report
@@ -129,11 +141,15 @@ def extract_resume_text(filename: str, data: bytes) -> str:
             found (e.g. a scanned, image-only PDF).
     """
     name = (filename or "").lower()
+    pages_left_out = False
     if data.startswith(b"%PDF"):
-        text = _from_pdf(data)
+        kind = "pdf"
+        text, pages_left_out = _from_pdf(data)
     elif data.startswith(b"PK") and name.endswith(".docx"):
+        kind = "docx"
         text = _from_docx(data)
     elif name.endswith((".txt", ".md", ".markdown", ".text")):
+        kind = "text"
         text = _from_text(data)
     else:
         raise ResumeReadError(
@@ -146,4 +162,13 @@ def extract_resume_text(filename: str, data: bytes) -> str:
             "No text was found in that file. A scanned PDF is just images; "
             "paste the text instead."
         )
-    return text
+    return ExtractedResume(
+        text=text[:MAX_RESUME_CHARS],
+        truncated=pages_left_out or len(text) > MAX_RESUME_CHARS,
+        kind=kind,
+    )
+
+
+def extract_resume_text(filename: str, data: bytes) -> str:
+    """read_resume()'s text only: what the About page's résumé import uses."""
+    return read_resume(filename, data).text

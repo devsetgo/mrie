@@ -30,7 +30,7 @@
             <div class="row">
                 <div class="col-12">
                     <form action="/notes/edit/{{ note.pkid }}" method="POST" enctype="multipart/form-data"
-                        hx-indicator=".htmx-indicator">
+                        hx-indicator=".htmx-indicator">{{ csrf_field() }}
                         <div class="row">
                             {# Begin Optional Fields to Edit #}
                             <div class="col-md-6">

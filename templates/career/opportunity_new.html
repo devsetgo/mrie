@@ -1,0 +1,9 @@
+{% extends "base_app.html" %}
+{% block page_title %}Add a posting{% endblock %}
+{% block page_head_title %}Add a posting{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/opportunities">Opportunities</a> / Add{% endblock %}
+{% block body %}
+<p class="text-muted">A URL on its own is enough when the page is public. Adding the same posting again updates it rather than making a copy.</p>
+{# Library output: it escapes every value it renders. #}
+<div class="card"><div class="card-body">{{ form_html | safe }}</div></div>
+{% endblock %}

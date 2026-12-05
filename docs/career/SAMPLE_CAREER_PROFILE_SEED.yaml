@@ -1,0 +1,193 @@
+# SYNTHETIC FIXTURE — suitable for development, demos, and public Git repositories.
+# All candidate facts, employers, education, and accomplishments are invented.
+# Any resemblance to actual individuals or organizations is coincidental.
+# Schema matches PRIVATE_CAREER_PROFILE_SEED.yaml draft-1.0; not a final import contract.
+# Defaults and preferences below are illustrative, not actual user requirements.
+schema_version: "draft-1.0"
+approval_status: draft
+source: "Synthetic QA fixture; all career facts and preferences are fictional"
+objectives:
+  primary: "Find a technology leadership position with sustainable operating responsibilities."
+  secondary: "Expand strategic influence and portfolio ownership."
+  acceptable_scope: [advancement, comparable, acceptable_reduced_scope]
+  title_is_qualification_gate: false
+  target_search_intensification: "2027-03"
+  begin_search_before_january: true
+profile:
+  current_employer: Alder Vale Insurance Systems (fictional)
+  current_actual_title: Senior Director of Enterprise Engineering
+  work_authorization:
+    us_citizen: true
+    us_employment_sponsorship_required: false
+    active_security_clearance: null
+  education:
+    - degree: Bachelor of Arts
+      discipline: Economics
+      institution: Example University North (fictional)
+      status: completed
+    - degree: Master of Science
+      institution: Example Institute of Management (fictional)
+      status: in_progress
+      expected_completion_year: 2029
+      verification: "Synthetic example of an unconfirmed completion date"
+  experience_summary:
+    - employer: Alder Vale Insurance Systems (fictional)
+      title: Senior Director of Enterprise Engineering
+      start: "2021-08"
+      end: null
+      facts:
+        - "Led consolidation of six policy administration applications into a shared service platform."
+        - "Platform handles 2.4 million policy transactions annually; tested capacity is 7 million. Capacity is not realized production volume."
+        - "Directed modernization of claims workflow and archival services supporting 65 million records."
+        - "Retired 42 legacy integrations across 12 applications with staged migration and reconciliation."
+        - "Managed a 36-person organization including four managers; peak historical headcount was 44."
+        - "Moved release cadence from every eight weeks to every two weeks through automated testing and deployment."
+        - "Ran a developer-assistance AI pilot with 12 volunteers; no production productivity improvement has been established."
+    - employer: Bracken Harbor Logistics (fictional)
+      title: Director of Software Delivery
+      start: "2016-04"
+      end: "2021-07"
+      facts:
+        - "Modernized warehouse scheduling and order routing with C#, .NET, PostgreSQL and Azure."
+        - "Reduced failed integration messages by 62% and average incident recovery time from 95 to 35 minutes."
+        - "Led a dispatch optimization initiative using Python and event-driven services."
+        - "Platform supported 4,200 users in 11 countries and $180 million in monthly shipment value; shipment value is not managed budget."
+    - employer: Copper Finch Industrial Controls (fictional)
+      title: Engineering Manager
+      start: "2011-06"
+      end: "2016-03"
+      facts:
+        - "Led a team of 19 engineers delivering plant monitoring and quality reporting software."
+        - "Reduced manual inspection reporting effort by 30%; identified $420,000 in potential annual savings, not verified realized savings."
+    - employer: Linden Ridge Software Products (fictional)
+      title: Technical Product Manager
+      start: "2008-02"
+      end: "2011-05"
+      facts:
+        - "Owned roadmap for a subscription-based inventory management product."
+        - "Reduced onboarding time from ten to six days and introduced configurable reporting."
+    - employer: Meadow Circuit Technologies (fictional)
+      title: Senior Application Developer
+      start: "2004-09"
+      end: "2008-01"
+      facts:
+        - "Designed integration services and relational reporting applications for regional distributors."
+    - employer: Example Technical Services Cooperative (fictional)
+      title: Systems Support Specialist
+      start: "2001-07"
+      end: "2004-08"
+      facts:
+        - "Maintained business applications, operating procedures and service documentation."
+  technical_and_business_domains:
+    - enterprise application integration
+    - software delivery and engineering leadership
+    - C#, Python, TypeScript, SQL
+    - Azure, containers, RabbitMQ, event-driven services
+    - workflow automation and process improvement
+    - relational data platforms and reporting
+    - insurance policy and claims administration
+    - CI/CD, automated testing, incident management
+    - AI-assisted engineering pilots
+    - logistics, insurance, industrial controls and software products
+    - operational resilience and audit remediation
+  open_source_projects:
+    - Example Event Replay Toolkit (fictional)
+    - Example Configuration Validator (fictional)
+    - Example Release Notes CLI (fictional)
+  leadership_baseline_to_confirm:
+    current_team_size: 36
+    peak_reported_engineering_organization: "44"
+    current_direct_reports: 6
+    managers_reporting_to_owner: 4
+    annual_budget_usd: 5800000
+    capital_and_operating_budget: null
+    investment_authority: "Recommends portfolio investments; final approval by executive committee."
+    reporting_level: "Reports to divisional VP of Technology."
+    strategic_roadmap_ownership: "Owns policy administration and claims engineering roadmaps."
+    vendor_and_contract_authority: null
+    other_financial_metrics: null
+search_policy:
+  work_modes: [onsite, hybrid, remote]
+  relocation_acceptable: true
+  home_base: "Madison, WI"
+  relocation_model: "Full relocation if required; remote or hybrid arrangements preferred."
+  geography:
+    preferred: [Upper Midwest, Mountain West, Pacific Northwest]
+    selective: [Mid-Atlantic, Northeast]
+    lower_priority: [Southwest, Southeast]
+    lower_priority_is_hard_exclusion: false
+    remote_us_nationwide: true
+    consider_travel_to_home_base: false
+  compensation:
+    minimum_base_usd: 165000
+    target_base_usd: 200000
+    minimum_total_usd: 190000
+    target_total_usd: 250000
+    consider_incremental_housing_travel_tax_costs: true
+  travel_tolerance: "Up to 20%"
+  employer_exclusions:
+    - Example Excluded Employer (fictional)
+  employer_exclusions_status: "Synthetic exclusion for testing exact and normalized company matching."
+  role_discovery_aliases:
+    - CTO
+    - CIO
+    - Managing Director Technology
+    - Executive Director Engineering
+    - SVP Engineering
+    - VP Technology
+    - VP Software Delivery
+    - Head of Engineering
+    - Senior Director Engineering
+    - Director Application Development
+    - Head of Enterprise Applications
+    - Head of Platform Engineering
+    - Head of Business Systems
+    - Technology Transformation Director
+    - Technology Portfolio Executive
+  responsibility_keywords:
+    - managing managers
+    - technology roadmap
+    - enterprise application consolidation
+    - engineering organization
+    - portfolio investment
+    - legacy integration retirement
+    - software delivery
+    - operational resilience
+    - vendor management
+    - claims platforms
+    - developer productivity
+  industry_preference: "Insurance, logistics, industrial technology and adjacent sectors; other industries considered."
+  employer_evaluation: [scope, authority, compensation, stability, management_support, location, progression]
+  degree_policy:
+    general_bachelors: proceed
+    technical_or_equivalent: proceed_if_experience_matches
+    technical_preferred: proceed
+    technical_required_without_equivalence: flag_for_review
+    advanced_specialized_required: usually_deprioritize_review
+  resume_policy:
+    primary: "Use an approved primary resume for most applications."
+    optional_variants: "Use approved variants only when needed."
+    ai_role: "Clarity editing, opportunity qualification and research."
+    automatic_application_submission: false
+  proposed_defaults_not_approved:
+    minimum_high_priority_fit: 82
+    minimum_evidence_coverage: 75
+    monthly_ai_budget_usd: 25
+    daily_ai_budget_usd: 2
+    email_poll_minutes: 20
+    public_ats_poll_minutes: 90
+    web_search_interval_hours: 8
+    external_notifications_enabled: false
+  candidate_fit_weights:
+    leadership: 25
+    technology: 25
+    transformation: 15
+    business_operations: 15
+    industry_regulation: 10
+    financial_commercial: 10
+  unresolved:
+    - "Confirm capital versus operating budget breakdown."
+    - "Confirm final vendor contract approval authority."
+    - "Confirm approved resume version before enabling applications workflow."
+    - "Configure a test alert mailbox and notification sink."
+    - "Approve AI use and spending limits before live discovery."

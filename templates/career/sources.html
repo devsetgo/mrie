@@ -1,0 +1,89 @@
+{% extends "base_app.html" %}
+{% block page_title %}Job sources{% endblock %}
+{% block page_head_title %}Job sources{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / Sources{% endblock %}
+{% block body %}
+{% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
+{% if blocked == 'run_off' %}
+<div class="alert alert-secondary">Scheduled search is switched off on this site (CAREER_SEARCH_ENABLED). Sources are kept but don't run. Adding jobs by hand still works.</div>
+{% elif blocked == 'run_paused' %}
+<div class="alert alert-secondary">Search is paused for your account. Adding jobs by hand still works.</div>
+{% endif %}
+<p class="text-muted">Employers' public job boards, checked on a schedule, and web searches you write. Only jobs whose title or description matches your search policy's role titles or responsibilities are added and assessed, up to 25 new ones a run. The first run of a board is a baseline: its jobs are assessed but don't raise alerts.</p>
+{% if new_leads %}<div class="alert alert-info"><a href="/career/leads">{{ new_leads }} lead{{ '' if new_leads == 1 else 's' }} to review</a>: pages a web search found that couldn't be confirmed as job postings.</div>{% endif %}
+
+<div class="card mb-4">
+  {% if sources %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th scope="col">Employer or search</th><th scope="col">Board or query</th><th scope="col">Status</th><th scope="col">Last run</th><th scope="col">Found last run</th><th scope="col"></th></tr></thead>
+      <tbody>
+        {% for s in sources %}
+        <tr{% if not s.enabled %} class="text-muted"{% endif %}>
+          <td>{{ s.company_name }}</td>
+          {% if s.provider == 'email' %}
+          <td>Forward to <code class="user-select-all">{{ inbound_prefix }}{{ s.board_key }}@{{ inbound_domain }}</code>{% if s.last_error_code in reject_labels %}<br><span class="small text-warning">Last forwarded email refused: {{ reject_labels[s.last_error_code] }}</span>{% endif %}</td>
+          {% elif s.provider == 'web' %}
+          <td>Web search: {{ s.query }}<br><span class="small">{{ scopes.get(s.search_scope, s.search_scope) }}, every {{ (s.interval_minutes / 60) | round(1) }} h</span></td>
+          {% else %}
+          <td>{{ s.provider }}: <code>{{ s.board_key }}</code><br><span class="small">every {{ s.interval_minutes }} min</span></td>
+          {% endif %}
+          <td>{{ status_labels.get(s.status, s.status) }}{% if not s.enabled %} (disabled){% endif %}</td>
+          <td class="small">{{ s.last_run_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if s.last_run_at else 'never' }}</td>
+          <td class="small">{% if s.last_counts %}{% if s.provider == 'email' %}{{ s.last_counts.get('messages', 0) }} emails, {{ s.last_counts.get('new', 0) }} new jobs, {{ s.last_counts.get('leads', 0) }} leads{% elif s.provider == 'web' %}{{ s.last_counts.get('fetched', 0) }} pages cited, {{ s.last_counts.get('new', 0) }} new jobs, {{ s.last_counts.get('leads', 0) }} leads{% else %}{{ s.last_counts.get('fetched', 0) }} jobs, {{ s.last_counts.get('matched', 0) }} matched, {{ s.last_counts.get('new', 0) }} new{% endif %}{% endif %}</td>
+          <td>
+            <div class="d-flex flex-wrap gap-1">
+              {% macro act(name, label, style) %}
+              <form method="post" action="/career/sources/{{ s.pkid }}/{{ name }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-{{ style }} btn-sm">{{ label }}</button>
+              </form>
+              {% endmacro %}
+              {% if s.enabled %}{{ act('run', 'Run now', 'primary') }}{% if s.provider not in ('web', 'email') %}{{ act('check', 'Check', 'outline-secondary') }}{% endif %}{{ act('disable', 'Disable', 'outline-secondary') }}{% else %}{{ act('enable', 'Enable', 'success') }}{% endif %}
+              {{ act('delete', 'Remove', 'outline-danger') }}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body"><p class="mb-0">No sources yet.</p></div>
+  {% endif %}
+</div>
+
+<div class="card mb-4">
+  <div class="card-header">Follow an employer's board</div>
+  {# Library output: it escapes every value it renders. #}
+  <div class="card-body">{{ form_html | safe }}</div>
+</div>
+
+{% if not (sources | selectattr('provider', 'equalto', 'email') | list) %}
+<div class="card mb-4">
+  <div class="card-header">Forward job-alert emails</div>
+  <div class="card-body">
+    <p class="text-muted small">Forward alert emails (LinkedIn, Indeed, employers) from your own address to a private address here; their job links are checked like web search results. Nothing reads your mailbox, and only the links are kept. Use a "Forward to" rule in your mail, not "Redirect".</p>
+    {% if not inbound_on %}
+    <p class="mb-0 text-muted">Receiving email isn't set up on this site.</p>
+    {% elif not confirmed_email %}
+    <p class="mb-0">First confirm your address on the <a href="/career/email">Email alerts</a> page: only mail forwarded from it is accepted.</p>
+    {% else %}
+    <form method="post" action="/career/sources/email">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-primary btn-sm">Create my forwarding address</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header">Add a web search</div>
+  <div class="card-body">
+    <p class="text-muted small">Runs OpenAI's web search (paid: it counts against the AI budget, and needs AI switched on). Every page it cites is checked: a real job posting is added like any other job, anything else waits in <a href="/career/leads">leads</a> for you to review and never raises an alert.</p>
+    {# Library output: it escapes every value it renders. #}
+    {{ web_form_html | safe }}
+  </div>
+</div>
+{% endblock %}

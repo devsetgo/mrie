@@ -34,6 +34,11 @@ function setStatus(el, message, isError) {
 // need) when the request sends this Accept header - see
 // http_exception_handler in src/app_routes.py.
 const JSON_ACCEPT_HEADERS = { Accept: "application/json" };
+// The session's CSRF token (base_app.html's <meta name="csrf-token">), sent
+// on every POST: the verify endpoints reject a request without it.
+const CSRF_HEADERS = {
+  "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]')?.content || "",
+};
 
 // Reads a fetch Response as JSON, but reads it as text first so a non-JSON
 // body (an HTML error/redirect page, a proxy error, stale-cache weirdness)
@@ -97,7 +102,7 @@ async function passkeyLogin(statusEl) {
     setStatus(statusEl, "Verifying...");
     const verifyResp = await fetch("/users/login/verify", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...JSON_ACCEPT_HEADERS },
+      headers: { "Content-Type": "application/json", ...JSON_ACCEPT_HEADERS, ...CSRF_HEADERS },
       body: JSON.stringify(payload),
     });
     const result = await readJson(verifyResp, "login/verify");
@@ -148,7 +153,7 @@ async function passkeyRegister(statusEl, deviceName, bootstrapToken) {
     const query = deviceName ? `?device_name=${encodeURIComponent(deviceName)}` : "";
     const verifyResp = await fetch(`/users/register/verify${query}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...JSON_ACCEPT_HEADERS, ...tokenHeaders },
+      headers: { "Content-Type": "application/json", ...JSON_ACCEPT_HEADERS, ...tokenHeaders, ...CSRF_HEADERS },
       body: JSON.stringify(payload),
     });
     const result = await readJson(verifyResp, "register/verify");

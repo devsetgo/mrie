@@ -1,0 +1,79 @@
+{% extends "base_app.html" %}
+{% block page_title %}{{ kind.title }}{% endblock %}
+{% block page_head_title %}{{ kind.title }}{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / {{ kind.title }}{% endblock %}
+{% block body %}
+{% if message %}
+<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>
+{% endif %}
+
+<div class="d-flex flex-wrap gap-2 mb-3">
+  <a class="btn btn-primary" href="{{ kind.url }}/edit">
+    <i class="fa-solid fa-pen fa-fw me-1"></i>{{ 'Continue editing' if state.wizard_state else 'Edit ' ~ kind.noun }}
+  </a>
+  <a class="btn btn-outline-secondary" href="{{ kind.url }}/import">
+    <i class="fa-solid fa-file-import fa-fw me-1"></i>Import from a file
+  </a>
+</div>
+
+{% if state.draft %}
+<div class="card mb-4 border-warning">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><strong>Draft</strong>, not approved yet{% if state.draft_updated_at %} &middot; saved {{ state.draft_updated_at.strftime('%Y-%m-%d %H:%M') }} UTC{% endif %}</span>
+    <div class="d-flex gap-2">
+      <form method="post" action="{{ kind.url }}/approve">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="draft_hash" value="{{ state.draft_hash }}">
+        <button type="submit" class="btn btn-success btn-sm">
+          <i class="fa-solid fa-check fa-fw me-1"></i>Approve this draft
+        </button>
+      </form>
+      <form method="post" action="{{ kind.url }}/discard">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-outline-danger btn-sm">Discard draft</button>
+      </form>
+    </div>
+  </div>
+  <div class="card-body">{{ draft_html | safe }}</div>
+</div>
+{% elif state.wizard_state %}
+<div class="alert alert-info">You have an unfinished edit. Continue it to save a draft.</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-header">
+    {% if state.active_version_no %}
+    <strong>Approved {{ kind.noun }}</strong>, version {{ state.active_version_no }}
+    {% else %}
+    <strong>No approved {{ kind.noun }} yet</strong>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    {% if active_html %}
+    {{ active_html | safe }}
+    {% else %}
+    <p class="mb-0">{{ kind.intro }}</p>
+    {% endif %}
+  </div>
+</div>
+
+{% if versions %}
+<div class="card">
+  <div class="card-header">Versions</div>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0">
+      <thead><tr><th scope="col">Version</th><th scope="col">Approved (UTC)</th><th scope="col">Fingerprint</th></tr></thead>
+      <tbody>
+        {% for v in versions %}
+        <tr>
+          <td>{{ v.version_no }}</td>
+          <td>{{ v.approved_at.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td><code>{{ v.content_hash[:12] }}</code></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
