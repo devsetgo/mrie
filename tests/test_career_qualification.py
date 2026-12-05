@@ -589,16 +589,35 @@ def test_api_error_detail_has_the_api_message():
     assert detail == "FakeAPIError 400 Unknown model 'x'"
 
 
-def test_validation_summary_names_fields_not_values():
-    secret = "Confidential profile text " * 40
+def _stub_output():
     stub = SimpleNamespace(paragraph_ids={"j1"}, fact_ids={"c1"})
-    raw = _valid_output(stub).model_dump()
-    raw["dimensions"][0]["rationale"] = secret
+    return _valid_output(stub).model_dump()
+
+
+def test_validation_summary_names_fields_not_values():
+    raw = _stub_output()
+    raw["dimensions"][0]["dimension"] = "Confidential profile text"
     with pytest.raises(ValueError) as caught:
         QualificationOutput.model_validate(raw)
     summary = qualification.validation_summary(caught.value)
-    assert summary == "dimensions.0.rationale: string_too_long"
+    assert summary == "dimensions.0.dimension: literal_error"
     assert "Confidential" not in summary
+
+
+def test_over_long_text_is_clipped_not_rejected():
+    # The model isn't sent maxLength, so a long posting drew rationales just
+    # over it; rejecting them failed every (billed) retry the same way.
+    raw = _stub_output()
+    raw["dimensions"][0]["rationale"] = "x" * 900
+    raw["summary"] = "y" * 900
+    raw["questions"] = ["z" * 900]
+    output = QualificationOutput.model_validate(raw)
+    rationale = output.dimensions[0].rationale
+    assert len(rationale) == 500 and rationale.endswith("\u2026")
+    assert len(output.summary) == 600
+    assert len(output.questions[0]) == 500
+    short = _stub_output()
+    assert QualificationOutput.model_validate(short).summary == short["summary"]
 
 
 def test_output_limit_is_settled_and_not_retried(approved, ai_on, fake):
@@ -843,16 +862,17 @@ def test_call_model_request_shape(monkeypatch):
     assert answer.output.summary == SUMMARY
 
 
-def test_call_model_overlong_summary_raises_with_usage(monkeypatch):
+def test_call_model_invalid_answer_raises_with_usage(monkeypatch):
     envelope = _envelope()
     data = json.loads(_valid_output(envelope).model_dump_json())
-    data["summary"] = "x" * 700
+    data["dimensions"][0]["dimension"] = "not-a-dimension"
     client = _FakeClient(json.dumps(data))
     monkeypatch.setattr(qualification, "require_client", lambda purpose: client)
 
     with pytest.raises(qualification.InvalidModelOutput) as caught:
         asyncio.run(qualification.call_model("test-model", envelope, 999))
     assert (caught.value.input_tokens, caught.value.output_tokens) == (321, 123)
+    assert str(caught.value) == "dimensions.0.dimension: literal_error"
 
 
 def test_call_model_cut_off_answer_raises_output_limit(monkeypatch):
