@@ -44,7 +44,7 @@ services:
     # Pinned to a release; `make release` (bumpcalver) updates this line. To
     # deploy or roll back, set the version here and `docker compose up -d`.
     # A version tag never changes, so it's pulled only when it isn't on the host.
-    image: mikeryan56/mikeryanie:2026.12.05-001
+    image: mikeryan56/mikeryanie:2026.12.05-002
     pull_policy: missing
     # Later files override earlier ones: the app's own .env wins over the
     # shared settings. The shared file is optional so the app still starts
