@@ -3,7 +3,7 @@ SHELL := /bin/bash
 # Variables
 application_name = mikeryanie
 IMAGE = mikeryan56/$(application_name)
-__version__ = 2026.12.05-002
+__version__ = 2026.12.05-003
 
 PYTHON = python3
 PIP = $(PYTHON) -m pip
