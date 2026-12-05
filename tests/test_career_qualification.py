@@ -214,6 +214,8 @@ class FakeModel:
             raise RuntimeError("boom")
         if self.mode == "invalid_output":
             raise qualification.InvalidModelOutput("bad", 100, 50)
+        if self.mode == "output_limit":
+            raise qualification.OutputLimitReached("cut", 100, max_output_tokens)
         output = _valid_output(envelope, cite_bad=self.mode == "bad_evidence")
         return qualification.ModelAnswer(output, self.input_tokens, self.output_tokens)
 
@@ -544,6 +546,21 @@ def test_invalid_model_output_is_settled_with_its_tokens(approved, ai_on, fake):
     assert _rows(approved, CareerAssessments, admin) == []
 
 
+def test_output_limit_is_settled_and_not_retried(approved, ai_on, fake):
+    # A cut-off answer fails the same way on every retry, and each is billed.
+    fake.mode = "output_limit"
+    admin = _admin_id(approved)
+    opp = _add(approved)
+    assert len(fake.envelopes) == 1
+    ledger = _rows(approved, CareerUsageLedger, admin)
+    assert [r.status for r in ledger] == ["settled"]
+    item = _items(approved, admin)[0]
+    assert (item.state, item.last_error_code) == ("dead_letter", "output_limit")
+    assert _rows(approved, CareerAssessments, admin) == []
+    page = approved.get(f"/career/opportunities/{opp}")
+    assert "CAREER_MAX_OUTPUT_TOKENS" in page.text
+
+
 def test_api_error_releases_then_dead_letters_after_three_attempts(
     approved, ai_on, fake, user
 ):
@@ -719,21 +736,26 @@ class _Usage:
 
 
 class _Response:
-    def __init__(self, text):
+    def __init__(self, text, status="completed", reason=None):
         self.output_text = text
         self.usage = _Usage()
+        self.status = status
+        self.incomplete_details = (
+            type("Details", (), {"reason": reason})() if reason else None
+        )
 
 
 class _FakeClient:
     def __init__(self, text):
         self.calls = []
         self.text = text
+        self.status = ("completed", None)
         outer = self
 
         class Responses:
             async def create(self, **kwargs):
                 outer.calls.append(kwargs)
-                return _Response(outer.text)
+                return _Response(outer.text, *outer.status)
 
         self.responses = Responses()
 
@@ -774,6 +796,17 @@ def test_call_model_overlong_summary_raises_with_usage(monkeypatch):
     monkeypatch.setattr(qualification, "require_client", lambda purpose: client)
 
     with pytest.raises(qualification.InvalidModelOutput) as caught:
+        asyncio.run(qualification.call_model("test-model", envelope, 999))
+    assert (caught.value.input_tokens, caught.value.output_tokens) == (321, 123)
+
+
+def test_call_model_cut_off_answer_raises_output_limit(monkeypatch):
+    envelope = _envelope()
+    client = _FakeClient('{"summary": "trunc')
+    client.status = ("incomplete", "max_output_tokens")
+    monkeypatch.setattr(qualification, "require_client", lambda purpose: client)
+
+    with pytest.raises(qualification.OutputLimitReached) as caught:
         asyncio.run(qualification.call_model("test-model", envelope, 999))
     assert (caught.value.input_tokens, caught.value.output_tokens) == (321, 123)
 

@@ -201,6 +201,14 @@ class InvalidModelOutput(ValueError):
         self.output_tokens = output_tokens
 
 
+class OutputLimitReached(InvalidModelOutput):
+    """
+    The answer stopped at max_output_tokens (on a reasoning model, the hidden
+    reasoning counts toward it too), so the JSON is cut off. A retry with the
+    same limit fails the same way: only raising CAREER_MAX_OUTPUT_TOKENS helps.
+    """
+
+
 @dataclass(frozen=True)
 class ModelAnswer:
     output: QualificationOutput
@@ -239,6 +247,16 @@ async def call_model(
     usage = getattr(response, "usage", None)
     input_tokens = getattr(usage, "input_tokens", 0) or 0
     output_tokens = getattr(usage, "output_tokens", 0) or 0
+    details = getattr(response, "incomplete_details", None)
+    if (
+        getattr(response, "status", None) == "incomplete"
+        and getattr(details, "reason", None) == "max_output_tokens"
+    ):
+        raise OutputLimitReached(
+            f"stopped at max_output_tokens={max_output_tokens}",
+            input_tokens,
+            output_tokens,
+        )
     try:
         output = QualificationOutput.model_validate_json(response.output_text)
     except ValueError as exc:

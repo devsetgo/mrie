@@ -996,6 +996,13 @@ def _waiting_reason(status) -> str | None:
     """Why a queued assessment hasn't happened yet, in plain words."""
     if status is None or status.state == "completed":
         return None
+    if status.last_error_code == "output_limit":
+        return (
+            "The model's answer was cut off at its output limit, so it wasn't "
+            "retried. Raise CAREER_MAX_OUTPUT_TOKENS, then try again with Assess."
+        )
+    if status.state == "leased":
+        return "Being assessed now. Reload in a minute."
     if status.state == "dead_letter":
         return "The assessment failed after several tries. Try again with Assess."
     try:

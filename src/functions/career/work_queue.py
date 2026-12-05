@@ -63,6 +63,7 @@ from .qualification import (
     PROMPT_VERSION,
     PROVIDER,
     InvalidModelOutput,
+    OutputLimitReached,
     build_envelope,
     call_model,
 )
@@ -313,6 +314,7 @@ class RunResult(StrEnum):
     WAITING_FOR_SPEND = "waiting_for_spend"
     RETRYING = "retrying"
     INPUTS_GONE = "inputs_gone"
+    OUTPUT_LIMIT = "output_limit"
 
 
 async def run_item(user: ModuleUser, item_id: str) -> RunResult:
@@ -383,6 +385,17 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
             reservation.max_output_tokens,
             timeout_seconds=settings.career_model_timeout_seconds,
         )
+    except OutputLimitReached as cut:
+        await spend.settle(reservation, cut.input_tokens, cut.output_tokens)
+        logger.warning(
+            f"career qualification answer was cut off at "
+            f"{reservation.max_output_tokens} output tokens; not retrying"
+        )
+        # Every retry would be billed and cut off the same way.
+        await _finish(
+            uid, item_id, token, state="dead_letter", last_error_code="output_limit"
+        )
+        return RunResult.OUTPUT_LIMIT
     except InvalidModelOutput as bad:
         await spend.settle(reservation, bad.input_tokens, bad.output_tokens)
         logger.warning("career qualification answer didn't match the schema")
