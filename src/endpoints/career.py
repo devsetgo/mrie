@@ -869,7 +869,9 @@ async def opportunity_detail(
     if detail is None:
         raise HTTPException(status_code=404)
     describe_html = None
-    if detail.row.completeness != "complete":
+    # A cut-off posting (older imports cut long paragraphs) can be re-pasted:
+    # the full text becomes a new snapshot and is assessed again.
+    if detail.row.completeness != "complete" or detail.snapshot_truncated:
         describe_html = await render_form_html_async(
             OpportunityDetailsForm,
             **form_options(

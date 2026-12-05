@@ -243,6 +243,10 @@ def text_to_paragraphs(text: str) -> list[str]:
         if lines and all(bullet.match(line) for line in lines[1:]):
             # A heading followed by bullets, or a list: one paragraph each.
             paragraphs.extend(_normalize(line) for line in lines)
+        elif sum(len(line) for line in lines) > MAX_PARAGRAPH_CHARS:
+            # Text copied from a web page has single line breaks and no blank
+            # lines: joined, the whole posting would be one paragraph.
+            paragraphs.extend(_normalize(line) for line in lines)
         else:
             paragraphs.append(_normalize(" ".join(lines)))
     return [p for p in paragraphs if p]
@@ -263,21 +267,55 @@ class Description:
         return len(self.text) >= MIN_DESCRIPTION_CHARS
 
 
+_SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+")
+
+
+def _split_long(text: str) -> list[str]:
+    """
+    A paragraph over MAX_PARAGRAPH_CHARS as several, split between sentences
+    (or at a space, for one very long sentence), so none of it is lost.
+    """
+    if len(text) <= MAX_PARAGRAPH_CHARS:
+        return [text]
+    pieces: list[str] = []
+    current = ""
+    for sentence in _SENTENCE_END.split(text):
+        while len(sentence) > MAX_PARAGRAPH_CHARS:
+            cut = sentence.rfind(" ", 0, MAX_PARAGRAPH_CHARS + 1)
+            cut = cut if cut > MAX_PARAGRAPH_CHARS // 2 else MAX_PARAGRAPH_CHARS
+            head, sentence = sentence[:cut].strip(), sentence[cut:].strip()
+            if current:
+                pieces.append(current)
+                current = ""
+            pieces.append(head)
+        if current and len(current) + 1 + len(sentence) > MAX_PARAGRAPH_CHARS:
+            pieces.append(current)
+            current = sentence
+        else:
+            current = f"{current} {sentence}" if current else sentence
+    if current:
+        pieces.append(current)
+    return [p for p in pieces if p]
+
+
 def build_description(paragraphs: list[str]) -> Description:
     """
-    Caps the paragraphs (each, their number, and the total) and numbers them.
+    Numbers the paragraphs, splitting any over MAX_PARAGRAPH_CHARS between
+    sentences rather than cutting it, and stops at MAX_PARAGRAPHS or
+    MAX_DESCRIPTION_CHARS (then `truncated`).
     The hash is of the normalized text, so the same posting pasted or fetched
     twice gives the same snapshot.
     """
     kept: list[Paragraph] = []
     total = 0
     truncated = False
-    for raw in paragraphs:
-        text = _normalize(raw)
-        if not text:
-            continue
-        if len(text) > MAX_PARAGRAPH_CHARS:
-            text, truncated = text[:MAX_PARAGRAPH_CHARS], True
+    pieces = (
+        piece
+        for raw in paragraphs
+        if (text := _normalize(raw))
+        for piece in _split_long(text)
+    )
+    for text in pieces:
         if len(kept) >= MAX_PARAGRAPHS or total + len(text) > MAX_DESCRIPTION_CHARS:
             truncated = True
             break
