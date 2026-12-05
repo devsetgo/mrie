@@ -19,12 +19,12 @@ Paths used below (change them if you like, but keep them consistent):
 
 ## 1. Publish the image (on your dev machine, not the server)
 
-The server pulls `mikeryan56/mikeryanie:latest` from Docker Hub, and nothing
-in CI builds it.
+The server pulls the version pinned in `docker-compose.yml`
+(`mikeryan56/mikeryanie:<version>`) from Docker Hub, and nothing in CI builds it.
 
 ```sh
 make docker-login      # once per machine
-make docker-push       # builds and pushes :<version> and :latest
+make docker-push       # builds and pushes :<version> (no :latest)
 ```
 
 **Check:** the new tag is listed at
@@ -283,12 +283,13 @@ can't be read without the `phrase`/`salt` you saved in step 5.
 
 ## Updating later
 
-On your dev machine run `make docker-push`, then on arphost:
+On your dev machine run `make release`, then on arphost set the new version
+on the `image:` line of `docker-compose.yml` and:
 
 ```sh
 cd /opt/docker/mrie
 ./db-backup.sh
-docker compose up -d     # pulls the new :latest and applies any migrations
+docker compose up -d     # pulls that version and applies any migrations
 docker compose logs --tail 50 mikeryan
 ```
 

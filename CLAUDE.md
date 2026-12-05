@@ -28,7 +28,7 @@ make alembic-migrate  # alembic upgrade head on the SQLite file DB (see Data lay
 make db-backup        # consistent snapshot of the prod DB from the running container (deploy/db-backup.sh) into deploy/backups/
 make alembic-rev      # alembic revision --autogenerate, prompts for a name
 make alembic-downgrade  # alembic downgrade -1
-make docker-push      # build (dockerfile, lowercase - needs -f) and push mikeryan56/mikeryanie:<version> and :latest
+make docker-push      # build (dockerfile, lowercase - needs -f) and push mikeryan56/mikeryanie:<version> (never :latest)
 make release          # make test, bumpcalver (pinned dev.txt version via PY_RUN; it reads the build count from the FIRST [[tool.bumpcalver.file]] entry, which must stay the makefile - pyproject/src hold the python-normalised form it can't parse, so it would restart at -001), commit ALL uncommitted changes as "bump to <version>", tag, build, push commit+tag, push image
 make help             # list all targets with descriptions
 ```
@@ -379,7 +379,9 @@ The image's `CMD` runs `alembic upgrade head` then `exec`s uvicorn
 (`WEB_CONCURRENCY=2` workers sharing the file). uvicorn must trust
 Traefik's forwarded headers (`FORWARDED_ALLOW_IPS`, `*` in compose since
 port 5000 is unpublished), or `url_for()` emits `http://` asset URLs on the
-https site. The image tag is `latest` with `pull_policy: always`.
+https site. The image is pinned to a version tag (no `latest`, by the owner's
+choice): `make release` updates the `image:` line through bumpcalver's
+`regex` file entry, and `pull_policy: missing` pulls it once.
 Secrets are Docker secrets, not `.env` values: `phrase`, `salt` and
 `openai_key` are mounted from `SHARED_SECRETS_DIR` (default
 `/opt/docker/shared/secrets`) at `/run/secrets/<name>`, and

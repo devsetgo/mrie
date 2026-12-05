@@ -1,6 +1,6 @@
 [project]
 name = "MikeRyan.ie"
-version = "2026.12.4.3"
+version = "2026.12.4.4"
 requires-python = ">=3.14"
 description = "MikeRyan.ie website"
 readme = "README.md"
@@ -81,6 +81,13 @@ path = "src/__init__.py"
 file_type = "python"
 variable = "__version__"
 version_standard = "python"
+
+[[tool.bumpcalver.file]]
+path = "deploy/docker-compose.yml"
+file_type = "regex"
+variable = "image"
+pattern = 'image: mikeryan56/mikeryanie:(\S+)'
+version_standard = "default"
 
 [tool.ruff.lint]
 select = [ "C", "F", "E", "W", "B", "I",]

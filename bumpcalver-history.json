@@ -1,5 +1,24 @@
 [
   {
+    "operation_id": "20261204_210904_576",
+    "timestamp": "2026-12-04T21:09:04.582471",
+    "version": "2026.12.04-004",
+    "files_updated": [
+      "/home/mike/mrie/makefile",
+      "/home/mike/mrie/pyproject.toml",
+      "/home/mike/mrie/src/__init__.py"
+    ],
+    "backups": {
+      "/home/mike/mrie/makefile": "/home/mike/mrie/.bumpcalver/backups/20261204_210904_576_makefile",
+      "/home/mike/mrie/pyproject.toml": "/home/mike/mrie/.bumpcalver/backups/20261204_210904_577_pyproject.toml",
+      "/home/mike/mrie/src/__init__.py": "/home/mike/mrie/.bumpcalver/backups/20261204_210904_577___init__.py"
+    },
+    "git_tag": false,
+    "git_commit": false,
+    "git_commit_hash": null,
+    "git_tag_name": null
+  },
+  {
     "operation_id": "20261204_205407_254",
     "timestamp": "2026-12-04T20:54:07.275799",
     "version": "2026.12.04-003",
