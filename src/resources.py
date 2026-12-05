@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 import os
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from dsg_lib.async_database_functions import database_operations
 from fastapi.templating import Jinja2Templates
@@ -43,6 +45,31 @@ def static_version(path: str) -> int:
 
 
 templates.env.globals["static_version"] = static_version
+
+
+def display_version(version: str) -> str:
+    """
+    Returns the version as the Docker image is tagged (2026.12.04-006).
+    src/__init__.py holds bumpcalver's PEP 440 form (2026.12.4.6), which
+    drops the zero padding and the dash; the footer shows the tag form so
+    it can be matched against the running container's image tag.
+    """
+    parts = version.split(".")
+    if len(parts) != 4 or not all(p.isdigit() for p in parts):
+        return version
+    year, month, day, build = (int(p) for p in parts)
+    return f"{year}.{month:02}.{day:02}-{build:03}"
+
+
+def current_year() -> int:
+    # A function, not a value: the app can run across New Year without a
+    # restart, and the copyright year must follow the date. The site's own
+    # timezone, not the container's (UTC), decides when the year turns.
+    return datetime.now(ZoneInfo(settings.default_timezone)).year
+
+
+templates.env.globals["app_version"] = display_version(settings.version)
+templates.env.globals["current_year"] = current_year
 
 
 @pass_context
