@@ -133,14 +133,13 @@ alembic-downgrade:  # Downgrade one Alembic revision
 docker-login:  # Log in to Docker Hub (once per machine)
 	docker login
 
-docker-build:  # Build the production image, tagged with the version and `latest`
-	docker build --pull -f dockerfile -t $(IMAGE):$(__version__) -t $(IMAGE):latest .
+docker-build:  # Build the production image, tagged with the version only (no `latest`)
+	docker build --pull -f dockerfile -t $(IMAGE):$(__version__) .
 
-docker-push: docker-build docker-push-only  # Build, then push both tags - deploy/docker-compose.yml pulls `latest`
+docker-push: docker-build docker-push-only  # Build, then push the version tag - deploy/docker-compose.yml pins it
 
-docker-push-only:  # Push both tags of an already-built image, without rebuilding
+docker-push-only:  # Push the version tag of an already-built image, without rebuilding
 	docker push $(IMAGE):$(__version__)
-	docker push $(IMAGE):latest
 
 
 # flake8:  # Run flake8 and output report — flake8 isn't installed; ruff replaces it

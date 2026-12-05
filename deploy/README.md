@@ -1,7 +1,8 @@
 # Deploying mikeryan.ie
 
 This folder is everything the server needs. The image is pulled from
-Docker Hub (`mikeryan56/mikeryanie:latest`). There's nothing to build here.
+Docker Hub, pinned to a version tag in `docker-compose.yml`
+(`mikeryan56/mikeryanie:<version>`). There's nothing to build here.
 
 | File | Purpose |
 |---|---|
@@ -22,8 +23,9 @@ Docker Hub (`mikeryan56/mikeryanie:latest`). There's nothing to build here.
 ## Publishing an image
 
 From the repo (not the server): `make docker-login` once, then
-`make docker-push`. That builds `mikeryan56/mikeryanie` and pushes both the
-version tag and `latest`, which is what the server pulls.
+`make docker-push`. That builds `mikeryan56/mikeryanie` and pushes the
+version tag. There is no `latest`: `make release` writes the new version into
+`docker-compose.yml`, which is what the server pulls.
 
 ## First-time setup
 
@@ -77,12 +79,17 @@ version tag and `latest`, which is what the server pulls.
 
 ## Updating
 
-After a `make docker-push`:
+After a `make release`, set the new version on the `image:` line of the
+server's `docker-compose.yml` (or copy the file over), then:
 
 ```sh
 ./db-backup.sh         # before any release that adds a migration
-docker compose up -d   # pull_policy: always fetches the newest :latest
+docker compose up -d   # pulls that version if it isn't on the host yet
 ```
+
+To roll back, put the previous version back on the `image:` line and
+`docker compose up -d` (restore the backup first if the newer release ran a
+migration).
 
 ## Enabling the career module
 
