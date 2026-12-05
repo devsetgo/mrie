@@ -43,10 +43,10 @@ from ..encrypt import decrypt_text, encrypt_text
 from ..page_fetch import fetch_html
 from . import spend
 from .feed_fetch import FeedResult
+from .job_sites import posting_html
 from .job_urls import canonical_url, provider_identity
 from .opportunity_import import apply_page
 from .opportunity_service import ImportInput, import_opportunity
-from .oracle_jobs import posting_html
 from .providers import FeedJob
 
 MAX_SEARCH_CALLS = 3
@@ -368,7 +368,7 @@ async def _check_one(
         provider_key=provider_identity(url),
         search_source_id=source.pkid,
     )
-    # Oracle recruiting pages are empty shells; this reads their posting API.
+    # Sites without JSON-LD on the page (Oracle, Dayforce): see job_sites.
     page = apply_page(
         item, await posting_html(fetched[0], fetched[1], transport=transport)
     )

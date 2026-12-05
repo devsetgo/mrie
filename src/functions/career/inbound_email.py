@@ -56,7 +56,7 @@ from ...db_tables import (
 )
 from ...settings import settings
 from ..encrypt import decrypt_text, encrypt_text
-from .job_urls import canonical_url
+from .job_urls import canonical_url, unwrap_link
 
 PROVIDER = "email"
 ADDRESS_PREFIX = "jobs-"
@@ -230,7 +230,7 @@ def job_link(raw: str) -> str | None:
     one (or is account plumbing). Tracking wrappers are unwrapped here, so
     the tracked URL itself is never fetched.
     """
-    url = html.unescape((raw or "").strip())
+    url = unwrap_link(html.unescape((raw or "").strip()))
     if not url.lower().startswith(("http://", "https://")) or _NEVER.search(url):
         return None
     parts = urlsplit(url)
