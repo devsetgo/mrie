@@ -23,13 +23,13 @@ Author:
 """
 
 import html
-import json
 import re
 from urllib.parse import quote, urlsplit
 
 import httpx
 
 from .feed_fetch import fetch_feed
+from .job_text import posting_page
 from .job_urls import ORACLE_JOB_PATH
 
 _POD_HOST = re.compile(r"^[a-z0-9-]+\.fa(?:\.[a-z0-9-]+)?\.oraclecloud\.com$")
@@ -91,26 +91,14 @@ def as_page(item: dict, company: str | None) -> str | None:
     description = "\n".join(
         section for key in _SECTIONS if (section := _text(item.get(key)))
     )
-    posting = {
-        "@context": "https://schema.org",
-        "@type": "JobPosting",
-        "title": title,
-        "description": description,
-        "identifier": _text(item.get("Id")),
-        "datePosted": _text(item.get("ExternalPostedStartDate")),
-    }
-    if company:
-        posting["hiringOrganization"] = {"name": company}
-    location = _text(item.get("PrimaryLocation"))
-    if location:
-        posting["jobLocation"] = {"address": location}
-    if "remote" in (_text(item.get("WorkplaceType")) or "").lower():
-        posting["jobLocationType"] = "TELECOMMUTE"
-    # "</" can't end the script block early: JSON allows "<\/".
-    data = json.dumps(posting).replace("</", "<\\/")
-    return (
-        f"<html><head><title>{html.escape(title)}</title>"
-        f'<script type="application/ld+json">{data}</script></head><body></body></html>'
+    return posting_page(
+        title=title,
+        description=description,
+        identifier=_text(item.get("Id")),
+        date_posted=_text(item.get("ExternalPostedStartDate")),
+        company=company,
+        location=_text(item.get("PrimaryLocation")),
+        remote="remote" in (_text(item.get("WorkplaceType")) or "").lower(),
     )
 
 

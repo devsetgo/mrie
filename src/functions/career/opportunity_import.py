@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 
 from ..page_fetch import fetch_html
+from .job_sites import posting_html
 from .job_text import (
     ParsedPage,
     build_description,
@@ -28,7 +29,6 @@ from .job_text import (
 )
 from .job_urls import canonical_url, provider_identity
 from .opportunity_service import FETCH_HINTS, ImportInput
-from .oracle_jobs import posting_html
 
 FETCH_FAILED, NO_DESCRIPTION_ON_PAGE = FETCH_HINTS
 

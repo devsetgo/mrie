@@ -26,14 +26,48 @@ _DROP_PARAMS = {
     "_hsenc", "_hsmi", "trk", "trackingid", "refid", "ref", "src", "source",
     "lipi", "midtoken", "midsig", "eid", "sessionid", "jsessionid", "sid",
     "sessiontoken", "token", "access_token", "auth", "otptoken", "gh_src",
-    "lever-source", "lever-origin", "ashby_src",
+    "lever-source", "lever-origin", "ashby_src", "apitoken", "iauid",
 }  # fmt: skip
 _DROP_PREFIXES = ("utm_", "_ga", "hsa_", "pk_")
+
+# Job-board wrappers that carry the real posting in a parameter, e.g. Indeed's
+# apply links (apply.indeed.com/...?apiToken=...&next=<employer job URL>).
+# The wrapper itself holds account tokens, so it's never fetched or stored.
+_WRAPPER_HOSTS = re.compile(r"(^|\.)indeed\.com$")
+_WRAPPED_PARAMS = ("next", "url", "dest", "destination", "redirect", "target")
+
+
+def unwrap_link(raw: str) -> str:
+    """The link a known wrapper points at (a few levels deep), else raw unchanged."""
+    url = raw
+    for _ in range(3):
+        parts = urlsplit(url)
+        if not _WRAPPER_HOSTS.search((parts.hostname or "").lower()):
+            return url
+        params = {
+            k.lower(): v
+            for k, v in parse_qsl(parts.query)
+            if k.lower() in _WRAPPED_PARAMS
+        }
+        inner = next(
+            (
+                params[k]
+                for k in _WRAPPED_PARAMS
+                if params.get(k, "").lower().startswith(("http://", "https://"))
+            ),
+            None,
+        )
+        if inner is None:
+            return url
+        url = inner
+    return url
 
 
 def canonical_url(raw: object) -> str | None:
     """The canonical http(s) URL, or None if it isn't an acceptable one."""
     url = normalize_link_url(raw)
+    if url is not None:
+        url = normalize_link_url(unwrap_link(url))
     if url is None or len(url) > MAX_URL_CHARS:
         return None
     parts = urlsplit(url)
@@ -88,6 +122,12 @@ ORACLE_JOB_PATH = re.compile(
     re.IGNORECASE,
 )
 
+# Dayforce career sites: /<lang>/<client>/<board>/jobs/<id> (job_sites reads them).
+DAYFORCE_JOB_PATH = re.compile(
+    r"^/[a-z]{2}(?:-[a-z]{2,4})?/(?P<client>[\w-]+)/[\w-]+/jobs/(?P<id>\d{1,20})/?$",
+    re.IGNORECASE,
+)
+
 
 def provider_identity(canonical: str | None) -> str | None:
     """
@@ -112,6 +152,9 @@ def provider_identity(canonical: str | None) -> str | None:
     oracle = ORACLE_JOB_PATH.match(parts.path)
     if oracle:
         return f"provider:oracle:{host}/{oracle['site'].lower()}:{oracle['id']}"
+    dayforce = DAYFORCE_JOB_PATH.match(parts.path)
+    if dayforce and (host == "dayforcehcm.com" or host.endswith(".dayforcehcm.com")):
+        return f"provider:dayforce:{dayforce['client'].lower()}:{dayforce['id']}"
     # Greenhouse's embedded boards on employer sites: ?gh_jid=<id>.
     for key, value in parse_qsl(parts.query):
         if key == "gh_jid" and value.isdigit():

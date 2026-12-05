@@ -13,6 +13,7 @@ Author:
 """
 
 import hashlib
+import html as html_lib
 import json
 import re
 import unicodedata
@@ -287,4 +288,41 @@ def build_description(paragraphs: list[str]) -> Description:
         paragraphs=tuple(kept),
         truncated=truncated,
         content_hash=hashlib.sha256(joined.encode("utf-8")).hexdigest(),
+    )
+
+
+def posting_page(
+    *,
+    title: str,
+    description: str,
+    identifier: str | None = None,
+    date_posted: str | None = None,
+    company: str | None = None,
+    location: str | None = None,
+    remote: bool = False,
+) -> str:
+    """
+    A minimal HTML page carrying one JSON-LD JobPosting, for sites whose job
+    data isn't in the page as JSON-LD (oracle_jobs, job_sites): apply_page()
+    then reads it like any other posting.
+    """
+    posting = {
+        "@context": "https://schema.org",
+        "@type": "JobPosting",
+        "title": title,
+        "description": description,
+        "identifier": identifier,
+        "datePosted": date_posted,
+    }
+    if company:
+        posting["hiringOrganization"] = {"name": company}
+    if location:
+        posting["jobLocation"] = {"address": location}
+    if remote:
+        posting["jobLocationType"] = "TELECOMMUTE"
+    # "</" can't end the script block early: JSON allows "<\\/".
+    data = json.dumps(posting).replace("</", "<\\/")
+    return (
+        f"<html><head><title>{html_lib.escape(title)}</title>"
+        f'<script type="application/ld+json">{data}</script></head><body></body></html>'
     )

@@ -1,18 +1,21 @@
 # -*- coding: utf-8 -*-
 """
-Oracle recruiting job pages (functions/career/oracle_jobs.py): the shell page
-names the pod and site, and the posting comes from the pod's JSON API.
+Job sites without JSON-LD on the page (functions/career/job_sites.py): Oracle
+recruiting shells (posting from the pod's JSON API), Dayforce (posting in the
+page's __NEXT_DATA__), and Indeed wrapper links.
 
 Synthetic data only; the API is an httpx.MockTransport and DNS is replaced,
 so nothing touches the network.
 """
 
 import asyncio
+import json
+import re
 
 import httpx
 import pytest
 
-from src.functions.career import feed_fetch, inbound_email, oracle_jobs
+from src.functions.career import feed_fetch, inbound_email, job_sites, oracle_jobs
 from src.functions.career.job_urls import canonical_url, provider_identity
 from src.functions.career.opportunity_import import apply_page
 from src.functions.career.opportunity_service import ImportInput
@@ -61,7 +64,7 @@ class Api:
 
 def _run(url, html, api):
     return asyncio.run(
-        oracle_jobs.posting_html(url, html, transport=httpx.MockTransport(api))
+        job_sites.posting_html(url, html, transport=httpx.MockTransport(api))
     )
 
 
@@ -200,3 +203,129 @@ def test_see_all_jobs_links_are_dropped():
     assert inbound_email.extract_links(html, None) == [
         ["https://careers.example.com/en/sites/jobsearch/job/1", "Widget Lead"]
     ]
+
+
+# --- Indeed wrappers ------------------------------------------------------------
+
+DAYFORCE_URL = "https://jobs.dayforcehcm.com/en-US/exampleco/CANDIDATEPORTAL/jobs/4242"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "https://apply.indeed.com/indeedapply/confirmemail/viewjob?iaUid=abc"
+            "&apiToken=SECRET&next="
+            + DAYFORCE_URL.replace(":", "%3A").replace("/", "%2F"),
+            DAYFORCE_URL,
+        ),
+        # No wrapped link: the account tokens are still never kept.
+        (
+            "https://apply.indeed.com/indeedapply/x?apiToken=SECRET&iaUid=abc",
+            "https://apply.indeed.com/indeedapply/x",
+        ),
+        # Only known wrappers are unwrapped.
+        (
+            "https://jobs.example.com/careers/1?next=https://other.example/x",
+            "https://jobs.example.com/careers/1?next=https%3A%2F%2Fother.example%2Fx",
+        ),
+    ],
+)
+def test_wrapped_links_are_unwrapped(raw, expected):
+    assert canonical_url(raw) == expected
+    assert "SECRET" not in canonical_url(raw)
+
+
+def test_alert_email_indeed_wrapper_keeps_the_employer_link():
+    wrapped = "https://apply.indeed.com/x?apiToken=SECRET&next=" + DAYFORCE_URL
+    assert inbound_email.job_link(wrapped) == DAYFORCE_URL
+
+
+# --- Dayforce -------------------------------------------------------------------
+
+
+def _dayforce_shell(job=None, client="Example Co (fictional)"):
+    job = job or {
+        "jobPostingId": 4242,
+        "jobReqId": 777,
+        "jobTitle": "Director of Widget Software",
+        "postingStartTimestampUTC": "2026-12-01T05:00:00+00:00",
+        "hasVirtualLocation": True,
+        "postingLocations": [],
+        "jobPostingContent": {
+            "jobDescriptionHeader": "",
+            "jobDescription": "<p>"
+            + "Lead the fictional widget software group. " * 12
+            + "</p>",
+            "jobDescriptionFooter": "<p>Equal opportunity employer (fictional).</p>",
+        },
+    }
+    data = {
+        "props": {
+            "pageProps": {
+                "dehydratedState": {
+                    "queries": [
+                        {
+                            "state": {
+                                "data": {"candidateCorrespondenceClientName": client}
+                            }
+                        },
+                        {"state": {"data": job}},
+                    ]
+                }
+            }
+        }
+    }
+    return (
+        '<html><head><title>Careers</title></head><body><script id="__NEXT_DATA__" '
+        f'type="application/json">{json.dumps(data)}</script></body></html>'
+    )
+
+
+def test_dayforce_posting_is_read_from_the_page_data():
+    api = Api()
+    item, page = _apply(_run(DAYFORCE_URL, _dayforce_shell(), api))
+    assert api.requests == []  # everything is on the page
+    assert page.posting is not None
+    assert item.title == "Director of Widget Software"
+    assert item.company == "Example Co (fictional)"
+    assert item.requisition_id == "777"
+    assert item.remote_mode == "remote"
+    assert item.posted_at is not None
+    assert item.description.is_adequate
+    assert "Lead the fictional widget software group." in item.description.text
+
+
+def test_dayforce_location_is_kept_and_not_called_remote():
+    job = json.loads(re.search(r">(\{.*\})</script>", _dayforce_shell())[1])["props"][
+        "pageProps"
+    ]["dehydratedState"]["queries"][1]["state"]["data"]
+    job["postingLocations"] = [
+        {"cityName": "Springfield", "stateCode": "ZZ", "isoCountryCode": "US"}
+    ]
+    item, _ = _apply(_run(DAYFORCE_URL, _dayforce_shell(job), Api()))
+    assert item.location == "Springfield, ZZ, US"
+    assert item.remote_mode == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("url", "html"),
+    [
+        (DAYFORCE_URL.replace("4242", "9999"), _dayforce_shell()),  # another job's data
+        (
+            "https://jobs.example.com/en-US/exampleco/BOARD/jobs/4242",
+            _dayforce_shell(),
+        ),  # not Dayforce
+        (
+            DAYFORCE_URL,
+            '<script id="__NEXT_DATA__" type="application/json">{not json</script>',
+        ),
+        (DAYFORCE_URL, "<html><title>No data</title></html>"),
+    ],
+)
+def test_dayforce_other_pages_are_left_alone(url, html):
+    assert job_sites.dayforce_page(url, html) is None
+
+
+def test_dayforce_identity():
+    assert provider_identity(DAYFORCE_URL) == "provider:dayforce:exampleco:4242"
