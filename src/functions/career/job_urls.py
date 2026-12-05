@@ -80,6 +80,15 @@ _PROVIDERS = [
 ]
 
 
+# Oracle recruiting job pages: /<lang>/sites/<site>/job/<id>, optionally
+# under /hcmUI/CandidateExperience (oracle_jobs reads their posting API).
+ORACLE_JOB_PATH = re.compile(
+    r"^(?:/hcmUI/CandidateExperience)?/[a-z]{2}(?:[-_][a-z]{2,4})?"
+    r"/sites/(?P<site>[\w-]+)/job/(?P<id>\d{1,20})/?$",
+    re.IGNORECASE,
+)
+
+
 def provider_identity(canonical: str | None) -> str | None:
     """
     "provider:<name>:<board>:<id>" for a known job board's posting URL,
@@ -97,6 +106,12 @@ def provider_identity(canonical: str | None) -> str | None:
         if match:
             board = (match.groupdict().get("board") or "-").lower()
             return f"provider:{name}:{board}:{match['id'].lower()}"
+    # Oracle recruiting sites (careers.oracle.com and employers' own hosts):
+    # /<lang>/sites/<site>/job/<id>. The host is part of the board, since the
+    # same site number means nothing across employers.
+    oracle = ORACLE_JOB_PATH.match(parts.path)
+    if oracle:
+        return f"provider:oracle:{host}/{oracle['site'].lower()}:{oracle['id']}"
     # Greenhouse's embedded boards on employer sites: ?gh_jid=<id>.
     for key, value in parse_qsl(parts.query):
         if key == "gh_jid" and value.isdigit():
