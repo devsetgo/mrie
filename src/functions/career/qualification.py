@@ -61,6 +61,57 @@ WIRE_SCHEMA = _without_string_lengths(
     copy.deepcopy(to_strict_json_schema(QualificationOutput))
 )
 
+# Which ID list each array field takes. "evidence_ids" (education, work
+# authorization, scope) is job text only, though its name doesn't say so.
+_JOB_ID_FIELDS = frozenset({"evidence_ids", "job_evidence_ids"})
+_FACT_ID_FIELDS = frozenset({"profile_fact_ids"})
+# OpenAI's strict mode allows about 1,000 enum values per schema; the
+# output contract's own Literals use a few dozen of those.
+MAX_ENUM_IDS = 900
+
+
+def wire_schema(paragraph_ids: frozenset[str], fact_ids: frozenset[str]) -> dict:
+    """
+    WIRE_SCHEMA with every ID array limited to the IDs this request supplied.
+    Without it the model filed real profile fact IDs (c18, f-...) under job
+    evidence, and every billed retry was rejected the same way. The lists are
+    $defs, so each appears once. If a set is empty or too large to list, its
+    fields stay plain strings and evidence_problems() still catches a bad ID.
+    """
+    schema = copy.deepcopy(WIRE_SCHEMA)
+    refs = {}
+    if (
+        paragraph_ids
+        and fact_ids
+        and len(paragraph_ids) + len(fact_ids) <= MAX_ENUM_IDS
+    ):
+        schema["$defs"]["JobParagraphId"] = {
+            "type": "string",
+            "enum": sorted(paragraph_ids, key=_natural),
+            "description": "A job paragraph id (job.paragraphs[].id).",
+        }
+        schema["$defs"]["ProfileFactId"] = {
+            "type": "string",
+            "enum": sorted(fact_ids, key=_natural),
+            "description": "A candidate fact id (candidate.facts[].id).",
+        }
+        refs = {
+            **dict.fromkeys(_JOB_ID_FIELDS, "#/$defs/JobParagraphId"),
+            **dict.fromkeys(_FACT_ID_FIELDS, "#/$defs/ProfileFactId"),
+        }
+    for definition in schema["$defs"].values():
+        for name, prop in definition.get("properties", {}).items():
+            if name in refs:
+                prop["items"] = {"$ref": refs[name]}
+    return schema
+
+
+def _natural(item_id: str) -> tuple[str, int, str]:
+    """j2 before j10, so the list reads in posting order."""
+    prefix = item_id.rstrip("0123456789")
+    digits = item_id[len(prefix) :]
+    return (prefix, int(digits) if digits else -1, item_id)
+
 
 @dataclass(frozen=True)
 class Envelope:
@@ -68,6 +119,10 @@ class Envelope:
     paragraph_ids: frozenset[str]
     fact_ids: frozenset[str]
     resume_labels: frozenset[str]
+
+    @property
+    def schema(self) -> dict:
+        return wire_schema(self.paragraph_ids, self.fact_ids)
 
     @property
     def text(self) -> str:
@@ -237,7 +292,7 @@ async def call_model(
             "format": {
                 "type": "json_schema",
                 "name": "qualification",
-                "schema": WIRE_SCHEMA,
+                "schema": envelope.schema,
                 "strict": True,
             }
         },

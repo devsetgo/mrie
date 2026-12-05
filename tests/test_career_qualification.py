@@ -804,6 +804,52 @@ def test_wire_schema_has_no_max_length_but_keeps_max_items():
     assert "maxItems" in keys
 
 
+def _id_items(schema):
+    """{(definition, field): items} for every *_ids array in the schema."""
+    return {
+        (name, field): prop["items"]
+        for name, definition in schema["$defs"].items()
+        for field, prop in definition.get("properties", {}).items()
+        if field.endswith("_ids")
+    }
+
+
+def test_wire_schema_limits_each_id_field_to_the_supplied_ids():
+    # The model filed profile fact IDs under job evidence (education and
+    # scope "evidence_ids"); the request schema now only offers the right set.
+    schema = qualification.wire_schema(
+        frozenset({"j10", "j2", "j1"}), frozenset({"c1", "f-1a2b3c4d"})
+    )
+    assert schema["$defs"]["JobParagraphId"]["enum"] == ["j1", "j2", "j10"]
+    assert set(schema["$defs"]["ProfileFactId"]["enum"]) == {"c1", "f-1a2b3c4d"}
+    items = _id_items(schema)
+    for (name, field), item in items.items():
+        expected = "ProfileFactId" if field == "profile_fact_ids" else "JobParagraphId"
+        assert item == {"$ref": f"#/$defs/{expected}"}, (name, field)
+    assert items[("EducationRequirement", "evidence_ids")]["$ref"].endswith(
+        "JobParagraphId"
+    )
+    assert items[("ScopeValue", "evidence_ids")]["$ref"].endswith("JobParagraphId")
+    # The shared constant is never modified.
+    assert "JobParagraphId" not in qualification.WIRE_SCHEMA["$defs"]
+
+
+@pytest.mark.parametrize(
+    "paragraphs, facts",
+    [
+        (frozenset({"j1"}), frozenset()),
+        (
+            frozenset(f"j{i}" for i in range(1, qualification.MAX_ENUM_IDS + 1)),
+            frozenset({"c1"}),
+        ),
+    ],
+)
+def test_wire_schema_falls_back_to_plain_strings(paragraphs, facts):
+    schema = qualification.wire_schema(paragraphs, facts)
+    assert "JobParagraphId" not in schema["$defs"]
+    assert all(item == {"type": "string"} for item in _id_items(schema).values())
+
+
 class _Usage:
     input_tokens = 321
     output_tokens = 123
@@ -855,6 +901,8 @@ def test_call_model_request_shape(monkeypatch):
     assert call["instructions"] == qualification.PROMPT
     assert call["text"]["format"]["type"] == "json_schema"
     assert call["text"]["format"]["strict"] is True
+    assert call["text"]["format"]["schema"] == envelope.schema
+    assert call["text"]["format"]["schema"]["$defs"]["JobParagraphId"]["enum"] == ["j1"]
     assert "tools" not in call
     assert call["model"] == "test-model"
     assert call["max_output_tokens"] == 999
