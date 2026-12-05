@@ -178,7 +178,11 @@ kind.
   content never changes after upload. Job postings are fetched with
   `page_fetch.fetch_html()` (the same per-hop address checks as Links) and
   reduced to plain-text paragraphs (`functions/career/job_text.py`); external
-  HTML is never stored or rendered. Dedup is by deterministic identity only
+  HTML is never stored or rendered. Oracle recruiting sites (careers.oracle.com
+  and employers on Oracle HCM) serve an empty shell, so `oracle_jobs.py` reads
+  the posting from the pod's public JSON API via `feed_fetch` (that one
+  `*.oraclecloud.com` host only). Indeed answers servers with a 401 bot check:
+  its links stay leads, by design. Dedup is by deterministic identity only
   (`opportunity_service.py` docstring); same title + employer is just a
   "possible duplicate" note. **Every paid model call in the career module
   goes through `functions/career/spend.py`** (`reserve()` before, `settle()`

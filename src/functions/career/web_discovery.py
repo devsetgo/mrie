@@ -46,6 +46,7 @@ from .feed_fetch import FeedResult
 from .job_urls import canonical_url, provider_identity
 from .opportunity_import import apply_page
 from .opportunity_service import ImportInput, import_opportunity
+from .oracle_jobs import posting_html
 from .providers import FeedJob
 
 MAX_SEARCH_CALLS = 3
@@ -367,7 +368,10 @@ async def _check_one(
         provider_key=provider_identity(url),
         search_source_id=source.pkid,
     )
-    page = apply_page(item, fetched[1])
+    # Oracle recruiting pages are empty shells; this reads their posting API.
+    page = apply_page(
+        item, await posting_html(fetched[0], fetched[1], transport=transport)
+    )
     if page.posting is None and item.provider_key is None:
         reason = "not_a_posting"
     elif not item.description.is_adequate:

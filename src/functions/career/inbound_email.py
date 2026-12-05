@@ -81,6 +81,10 @@ _JOBBY_PATH = re.compile(
     re.IGNORECASE,
 )
 _LINKEDIN_JOB = re.compile(r"/(?:comm/)?jobs/view/(?:[\w-]*?-)?(\d{6,})")
+# "See all jobs", "View more jobs": a search page, not a posting.
+_LIST_LINK_TEXT = re.compile(
+    r"^\s*(?:see|view|browse|search|show|explore)\s+(?:all|more)\b", re.IGNORECASE
+)
 _URL_IN_TEXT = re.compile(r"https?://[^\s<>\"')\]]+")
 
 
@@ -260,6 +264,8 @@ def extract_links(body_html: str | None, body_plain: str | None) -> list[list[st
     out: list[list[str]] = []
     seen: set[str] = set()
     for raw, text in found:
+        if _LIST_LINK_TEXT.match(text):
+            continue
         url = job_link(raw)
         if url and url not in seen:
             seen.add(url)

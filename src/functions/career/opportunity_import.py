@@ -28,6 +28,7 @@ from .job_text import (
 )
 from .job_urls import canonical_url, provider_identity
 from .opportunity_service import FETCH_HINTS, ImportInput
+from .oracle_jobs import posting_html
 
 FETCH_FAILED, NO_DESCRIPTION_ON_PAGE = FETCH_HINTS
 
@@ -85,7 +86,7 @@ async def prepare_import(
         item.problems.append(FETCH_FAILED)
         return item
 
-    apply_page(item, fetched[1])
+    apply_page(item, await posting_html(fetched[0], fetched[1], transport=transport))
     return item
 
 
