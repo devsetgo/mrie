@@ -28,11 +28,15 @@ jobs:
       # doesn't need is commented out with its default value shown, so this
       # file also serves as a working reference for every option.
       - name: Autofill PR title, description, and labels using OpenAI
-        uses: devsetgo/ai-pr-assistant@26.09.20
+        uses: devsetgo/ai-pr-assistant@v26.12.06-003
         with:
           # ---- Required ----
           github_token: ${{ secrets.GITHUB_TOKEN }}    # token used for all GitHub API calls (read PR/files, write description/title/labels)
           openai_api_key: ${{ secrets.OPENAI_API_KEY }} # OpenAI (or Azure OpenAI) API key
+
+          # provider: 'openai'                 # "openai" (also Azure OpenAI) or "anthropic"
+          # anthropic_api_key: ''              # required when provider is anthropic
+          # anthropic_model: 'claude-haiku-5-5'  # Claude model used when provider is anthropic
 
           # ---- Core behavior ----
           # pull_request_id: ''                # which PR to act on; auto-extracted from the event payload, only needed for manual/workflow_dispatch-style runs
@@ -52,12 +56,16 @@ jobs:
           # sample_response: ''
           # completion_prompt: ''               # default task instructions prepended to the diff content, for both modes
 
+          # description_style: 'rich'         # structured-mode formatting: "rich" (emoji headings, callouts) or "plain"
+          # attribution: 'true'                # append a "Created using devsetgo/ai-pr-assistant" footer to the description
+
           # ---- Title ----
           generate_title: true                  # ask the model to also propose an improved title
           overwrite_title: true                 # actually apply it, rather than only logging the suggestion
 
           # ---- Labels ----
           enable_labels: true                   # ask the model to choose and apply labels, creating any that don't exist yet
+          # overwrite_labels: 'never'          # when the PR already has labels: "never", "always" or "smart"
           label_taxonomy: 'bug,feature,enhancement,documentation,dependencies,refactor,test,chore'  # shown explicitly since enable_labels is active (this is also the default)
 
           # ---- Breaking-change detection ----
