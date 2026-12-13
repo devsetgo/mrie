@@ -47,6 +47,9 @@ for _name, _value in {
 }.items():
     os.environ[_name] = _value
 
+import time  # noqa: E402
+
+import itsdangerous.timed  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -57,6 +60,28 @@ assert settings.db_driver == DatabaseDriverEnum.memory, (
     "Refusing to run tests: DB_DRIVER did not resolve to the in-memory test "
     "database. Tests must never run against a real/shared database."
 )
+
+
+# Session cookies are signed with a whole-second wall-clock timestamp, and
+# itsdangerous rejects one dated in the future ("Signature age -1 < 0").
+# Under the parallel suite, WSL2 steps the wall clock back ~1.7 s every
+# ~30 s, so a cookie set by one response was refused on the next request:
+# Starlette then treats the session as empty, check_login answers 401, and
+# the test lands on /users/login (issue #40). The signer's clock here never
+# goes backwards. Real servers slew their clock rather than step it.
+_latest_signer_second = 0
+
+
+def _never_backwards(self) -> int:
+    global _latest_signer_second
+    now = int(time.time())
+    if now < _latest_signer_second:
+        return _latest_signer_second
+    _latest_signer_second = now
+    return now
+
+
+itsdangerous.timed.TimestampSigner.get_timestamp = _never_backwards
 
 
 @pytest.fixture

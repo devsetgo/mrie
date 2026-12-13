@@ -409,11 +409,12 @@ async def _store(
         if result.rowcount == 0:
             await session.rollback()
             return Received(False, Reject.DUPLICATE)
-        # Due now: the next worker pass checks the links.
+        # Due now (a minute back, as source_service.DUE_NOW_SLACK): the next
+        # worker pass checks the links.
         await session.execute(
             update(CareerSearchSources)
             .where(CareerSearchSources.pkid == source.pkid)
-            .values(next_due_at=now, last_error_code=None)
+            .values(next_due_at=now - timedelta(minutes=1), last_error_code=None)
         )
         await session.commit()
     return Received(True, None, len(links))

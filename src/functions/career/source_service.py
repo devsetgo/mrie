@@ -83,6 +83,17 @@ def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+# "Due now" is dated a little in the past: the worker pass that should
+# pick it up reads the clock later, and a clock stepped back by a second
+# or two (WSL2 does this under load, issue #40) must not leave it not yet
+# due. inbound_email.py uses the same minute.
+DUE_NOW_SLACK = timedelta(minutes=1)
+
+
+def _due_now() -> datetime:
+    return _now() - DUE_NOW_SLACK
+
+
 # --- management --------------------------------------------------------------
 
 
@@ -118,7 +129,7 @@ async def add_web_search(
                 interval_minutes=max(
                     web_discovery.MIN_INTERVAL_MINUTES, int(interval_minutes)
                 ),
-                next_due_at=_now(),
+                next_due_at=_due_now(),
                 status="new",
                 consecutive_failures=0,
                 # No baseline: a search returns a handful of fresh results.
@@ -164,7 +175,7 @@ async def add_source(
                 company_name=company_name.strip()[:200],
                 enabled=True,
                 interval_minutes=max(MIN_INTERVAL_MINUTES, int(interval_minutes)),
-                next_due_at=_now(),
+                next_due_at=_due_now(),
                 status="new",
                 consecutive_failures=0,
             )
@@ -265,7 +276,7 @@ async def make_due_now(user_id: str, source_id: str) -> bool:
         result = await session.execute(
             update(CareerSearchSources)
             .where(_owned(user_id, source_id), CareerSearchSources.enabled.is_(True))
-            .values(next_due_at=_now(), backoff_until=None)
+            .values(next_due_at=_due_now(), backoff_until=None)
         )
         await session.commit()
     return result.rowcount == 1

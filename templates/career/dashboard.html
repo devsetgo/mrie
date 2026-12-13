@@ -3,6 +3,40 @@
 {% block page_head_title %}Career{% endblock %}
 {% block page_breadcrumb %} Career{% endblock %}
 {% block body %}
+{# The daily starting page: what's new, what to act on, what needs fixing.
+   Sections run in the order you'd work through them. #}
+{% set tier_label = {'high': 'High', 'high_investigate': 'High, investigate', 'review': 'Review', 'low': 'Low', 'excluded': 'Excluded'} %}
+{% set tier_style = {'high': 'success', 'high_investigate': 'success', 'review': 'warning', 'low': 'secondary', 'excluded': 'dark'} %}
+{% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
+
+{% macro tile(count, label, href, style) %}
+<div class="col-6 col-md-4 col-xl-2">
+  <a class="card h-100 text-decoration-none{% if count %} border-{{ style }}{% endif %}" href="{{ href }}">
+    <div class="card-body py-2 px-3">
+      <div class="fs-3 fw-bold{% if count %} text-{{ style }}{% else %} text-muted{% endif %}">{{ count }}</div>
+      <div class="small text-body">{{ label }}</div>
+    </div>
+  </a>
+</div>
+{% endmacro %}
+<div class="row g-2 mb-3">
+  {{ tile(new.total, 'New to triage', '#new', 'primary') }}
+  {{ tile(high_new, 'High priority, new', '/career/opportunities?view=high', 'success') }}
+  {{ tile(to_apply | length, 'Shortlisted, not applied', '#apply', 'info') }}
+  {{ tile(followups | length, 'Follow-ups', '#followups', 'warning') }}
+  {{ tile(new_leads, 'Web leads to check', '/career/leads', 'primary') }}
+  {{ tile(attention | length, 'Sources need attention', '#sources', 'danger') }}
+</div>
+
+{% set unapproved = documents | rejectattr('1.active_version_no') | list %}
+{% if unapproved %}
+<div class="alert alert-warning" role="status">
+  Assessments need an approved
+  {% for kind, state in unapproved %}<a href="{{ kind.url }}">{{ kind.noun }}</a>{{ ' and ' if not loop.last }}{% endfor %}.
+  Until then new postings are stored but not scored.
+</div>
+{% endif %}
+
 {% if alerts %}
 <div class="card mb-3 border-success">
   <div class="card-header d-flex justify-content-between align-items-center">
@@ -26,8 +60,9 @@
   </ul>
 </div>
 {% endif %}
+
 {% if followups %}
-<div class="card mb-3 border-warning">
+<div class="card mb-3 border-warning" id="followups">
   <div class="card-header"><i class="fa-solid fa-clock fa-fw me-1"></i>Follow-ups due</div>
   <ul class="list-group list-group-flush">
     {% for f in followups %}
@@ -36,50 +71,133 @@
   </ul>
 </div>
 {% endif %}
-{% for kind, state in documents %}
-<div class="card mb-3">
-  <div class="card-body">
-    <h2 class="h5 card-title">{{ kind.title }}</h2>
-    {% if state.active_version_no %}
-    <p class="card-text">Approved, version {{ state.active_version_no }}.{% if state.editing %} You also have an unapproved draft.{% endif %}</p>
-    {% elif state.editing %}
-    <p class="card-text">You have a draft that isn't approved yet. Job assessments need an approved {{ kind.noun }}.</p>
-    {% else %}
-    <p class="card-text">Nothing here yet. Job assessments use your approved {{ kind.noun }}.</p>
-    {% endif %}
-    <a class="btn btn-primary btn-sm" href="{{ kind.url }}">Open {{ kind.noun }}</a>
+
+<div class="card mb-3" id="new">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><i class="fa-solid fa-inbox fa-fw me-1"></i>New from your sources ({{ new.total }})</span>
+    <span>
+      <a class="btn btn-outline-secondary btn-sm" href="/career/opportunities?view=new">Open in list</a>
+      <a class="btn btn-primary btn-sm" href="/career/opportunities/new">Add a posting</a>
+    </span>
   </div>
-</div>
-{% endfor %}
-<div class="card mb-3">
-  <div class="card-body">
-    <h2 class="h5 card-title">Résumés</h2>
-    {% set default = resumes | selectattr('is_default') | first %}
-    {% if resumes %}
-    <p class="card-text">{{ resumes | length }} approved{% if default %}; default: {{ default.version_label }}{% endif %}.</p>
-    {% else %}
-    <p class="card-text">No approved résumé yet. Applications record which version you sent.</p>
-    {% endif %}
-    <a class="btn btn-primary btn-sm" href="/career/resumes">Open résumés</a>
+  {% if new.rows %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr><th scope="col">Role</th><th scope="col">Employer</th><th scope="col">Priority</th><th scope="col">Fit / coverage</th><th scope="col">Location</th><th scope="col">Found</th><th scope="col"><span class="visually-hidden">Decide</span></th></tr>
+      </thead>
+      <tbody>
+        {% for o in new.rows %}
+        <tr>
+          <td>
+            <a href="/career/opportunities/{{ o.pkid }}">{{ o.title }}</a>
+            {% if o.first_seen_at >= recent_since %}<span class="badge bg-info text-dark">today</span>{% endif %}
+            {% if o.completeness != 'complete' %}<span class="badge bg-warning text-dark">incomplete</span>{% endif %}
+            {% if o.availability_state == 'possibly_closed' %}<span class="badge bg-secondary">may have closed</span>{% endif %}
+          </td>
+          <td>{{ o.company or ('confidential' if o.company_confidential else '—') }}</td>
+          <td>{% if o.priority %}<span class="badge bg-{{ tier_style.get(o.priority, 'secondary') }}">{{ tier_label.get(o.priority, o.priority) }}</span>{% else %}<span class="small text-muted">not assessed</span>{% endif %}</td>
+          <td>{% if o.coverage is not none %}{{ o.fit if o.fit is not none else '—' }} / {{ o.coverage }}%{% endif %}</td>
+          <td>{{ o.location_text or '' }}{% if o.remote_mode != 'unknown' %} ({{ o.remote_mode }}){% endif %}</td>
+          <td class="small">{{ found_by.get(o.pkid, '') }}<br><span class="text-muted">{{ o.first_seen_at.strftime('%Y-%m-%d') }}</span></td>
+          <td>
+            <div class="d-flex gap-1 justify-content-end">
+              {% for action, label, style in (('shortlist', 'Shortlist', 'success'), ('reviewed', 'Reviewed', 'outline-secondary')) %}
+              <form method="post" action="/career/opportunities/{{ o.pkid }}/review">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="{{ action }}">
+                <input type="hidden" name="return_to" value="dashboard">
+                <button type="submit" class="btn btn-{{ style }} btn-sm">{{ label }}</button>
+              </form>
+              {% endfor %}
+              <a class="btn btn-outline-danger btn-sm" href="/career/opportunities/{{ o.pkid }}" title="Dismissing needs a reason: open the posting">Dismiss…</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
+  {% if new.total > new.rows | length %}
+  <div class="card-footer small">Showing the top {{ new.rows | length }} of {{ new.total }}. <a href="/career/opportunities?view=new">See them all</a>.</div>
+  {% endif %}
+  {% else %}
+  <div class="card-body"><p class="mb-0">Nothing new to triage. {% if not sources %}<a href="/career/sources">Add a source</a> to have jobs found for you.{% else %}Sources run on their schedule; new finds land here.{% endif %}</p></div>
+  {% endif %}
 </div>
-<div class="card">
+
+<div class="card mb-3" id="apply">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span><i class="fa-solid fa-star fa-fw me-1"></i>Shortlisted, not applied yet ({{ to_apply | length }})</span>
+    <a class="btn btn-outline-secondary btn-sm" href="/career/applications">Applications</a>
+  </div>
+  {% if to_apply %}
+  <ul class="list-group list-group-flush">
+    {% for o in to_apply %}
+    <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>
+        <a href="/career/opportunities/{{ o.pkid }}">{{ o.title }}</a>{% if o.company %}, {{ o.company }}{% endif %}
+        {% if o.priority %}<span class="badge bg-{{ tier_style.get(o.priority, 'secondary') }}">{{ tier_label.get(o.priority, o.priority) }}</span>{% endif %}
+        {% if o.availability_state == 'possibly_closed' %}<span class="badge bg-secondary">may have closed</span>{% endif %}
+      </span>
+      <a class="btn btn-primary btn-sm" href="/career/applications/new?opportunity={{ o.pkid }}"><i class="fa-solid fa-paper-plane fa-fw me-1"></i>Record application</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="card-body"><p class="mb-0">Nothing waiting. Shortlist a posting above to queue it here.</p></div>
+  {% endif %}
+</div>
+
+<div class="card mb-3" id="sources">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span><i class="fa-solid fa-satellite-dish fa-fw me-1"></i>Sources</span>
+    <span>
+      {% if new_leads %}<a class="btn btn-outline-primary btn-sm" href="/career/leads">{{ new_leads }} web lead{{ 's' if new_leads != 1 }} to check</a>{% endif %}
+      <a class="btn btn-outline-secondary btn-sm" href="/career/sources">Manage sources</a>
+    </span>
+  </div>
+  {% if attention %}
+  <ul class="list-group list-group-flush">
+    {% for s in attention %}
+    <li class="list-group-item"><i class="fa-solid fa-triangle-exclamation fa-fw text-danger me-1"></i>{{ s.company_name }} <span class="text-muted small">({{ s.provider }})</span>: {{ status_labels.get(s.status, s.status) }}{% if not s.enabled %} (disabled){% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="card-body"><p class="mb-0">{% if sources %}All {{ sources | length }} source{{ 's' if sources | length != 1 }} OK.{% else %}No sources yet. <a href="/career/sources">Add a job board, web search or email forwarding</a>.{% endif %}</p></div>
+  {% endif %}
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><i class="fa-solid fa-gear fa-fw me-1"></i>Setup</div>
   <div class="card-body">
-    <h2 class="h5 card-title">Opportunities</h2>
-    {% if opportunities %}
-    <ul class="mb-2">
-      {% for o in opportunities %}<li><a href="/career/opportunities/{{ o.pkid }}">{{ o.title }}</a>{% if o.company %}, {{ o.company }}{% endif %}</li>{% endfor %}
-    </ul>
-    {% else %}
-    <p class="card-text">No postings yet. Only you can see what you add.</p>
-    {% endif %}
-    <a class="btn btn-primary btn-sm" href="/career/opportunities/new">Add a posting</a>
-    <a class="btn btn-outline-secondary btn-sm" href="/career/opportunities?view=high">High priority</a>
-    <a class="btn btn-outline-secondary btn-sm" href="/career/opportunities?view=shortlisted">Shortlist</a>
-    <ul class="list-unstyled small text-muted mb-0">
-      <li><i class="fa-solid fa-robot fa-fw me-1"></i>AI analysis: {{ 'on' if ai_enabled else 'off' }}</li>
-      <li><i class="fa-solid fa-magnifying-glass fa-fw me-1"></i>Scheduled search: {{ 'on' if search_enabled else 'off' }}</li>
-    </ul>
+    <div class="row g-3">
+      {% for kind, state in documents %}
+      <div class="col-md-4">
+        <h2 class="h6 mb-1"><a href="{{ kind.url }}">{{ kind.title }}</a></h2>
+        {% if state.active_version_no %}
+        <p class="small mb-0">Approved, version {{ state.active_version_no }}.{% if state.editing %} You also have an unapproved draft.{% endif %}</p>
+        {% elif state.editing %}
+        <p class="small mb-0">You have a draft that isn't approved yet. Job assessments need an approved {{ kind.noun }}.</p>
+        {% else %}
+        <p class="small mb-0">Nothing here yet. Job assessments use your approved {{ kind.noun }}.</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+      <div class="col-md-4">
+        <h2 class="h6 mb-1"><a href="/career/resumes">Résumés</a></h2>
+        {% set default = resumes | selectattr('is_default') | first %}
+        {% if resumes %}
+        <p class="small mb-0">{{ resumes | length }} approved{% if default %}; default: {{ default.version_label }}{% endif %}.</p>
+        {% else %}
+        <p class="small mb-0">No approved résumé yet. Applications record which version you sent.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="card-footer small text-muted">
+    <i class="fa-solid fa-robot fa-fw me-1"></i>AI analysis: {{ 'on' if ai_enabled else 'off' }}
+    <span class="ms-3"><i class="fa-solid fa-magnifying-glass fa-fw me-1"></i>Scheduled search: {{ 'on' if search_enabled else 'off' }}</span>
   </div>
 </div>
 {% endblock %}
