@@ -2,6 +2,16 @@
 import os
 import re
 
+from tests.env_isolation import strip_app_settings
+
+# First, drop every app setting the developer's shell exported (VS Code's
+# python.terminal.useEnvFile exports .env into the terminal); real env vars
+# beat everything in pydantic-settings, so MRIE_ENV_FILE="" alone didn't
+# keep CAREER_ENABLED, CSP_ENFORCE etc. out. Docker secrets likewise: a
+# nonexistent SECRETS_DIR means none are read.
+strip_app_settings()
+os.environ["SECRETS_DIR"] = "/nonexistent-mrie-test-secrets"
+
 # Hard safety guard - must run before src.main (and everything it transitively
 # imports, including src.settings/src.db_init) is ever imported. Settings are
 # read once at first import (functools.lru_cache'd in src/settings.py), and
@@ -25,7 +35,7 @@ os.environ["HTTPS_ONLY"] = "False"
 # Never read the developer's .env: its feature flags (CAREER_ENABLED,
 # CSP_ENFORCE, ...) silently changed what ~20 tests saw. Every setting
 # comes from its default or from here, as in CI (no .env there either).
-# setdefault keeps CI's own values; these are placeholders, not secrets.
+# Placeholders, not secrets; any shell or CI value was stripped above.
 os.environ["MRIE_ENV_FILE"] = ""
 for _name, _value in {
     "PHRASE": "test-phrase-not-a-real-secret",
@@ -35,7 +45,7 @@ for _name, _value in {
     "REGISTRATION_BOOTSTRAP_TOKEN": "test-bootstrap-token",
     "OPENAI_KEY": "test-openai-key-not-a-real-secret",
 }.items():
-    os.environ.setdefault(_name, _value)
+    os.environ[_name] = _value
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
