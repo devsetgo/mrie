@@ -180,10 +180,20 @@ async def respond(
     client = require_client(task)
     if text_format is not None:
         options["text"] = {"format": text_format}
+    if text_format is not None and text_format.get("type") == "json_object":
+        # JSON mode demands the word "json" in the *input* messages; the
+        # `instructions` parameter doesn't count (400 "Response input
+        # messages must contain the word 'json'"), so send them as a
+        # developer message there instead.
+        options["input"] = [
+            {"role": "developer", "content": instructions},
+            {"role": "user", "content": input},
+        ]
+    else:
+        options["instructions"] = instructions
+        options["input"] = input
     return await client.responses.create(
         model=model,
-        instructions=instructions,
-        input=input,
         store=False,
         timeout=timeout_for(task),
         **options,

@@ -1,0 +1,8 @@
+version = 1
+revision = 5
+requires-python = ">=3.14"
+
+[[package]]
+name = "mikeryan-ie"
+version = "2026.12.13.1"
+source = { virtual = "." }

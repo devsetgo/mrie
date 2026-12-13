@@ -1,5 +1,26 @@
 [
   {
+    "operation_id": "20261213_162559_719",
+    "timestamp": "2026-12-13T16:25:59.728243",
+    "version": "2026.12.13-002",
+    "files_updated": [
+      "/home/mike/mrie/makefile",
+      "/home/mike/mrie/pyproject.toml",
+      "/home/mike/mrie/src/__init__.py",
+      "/home/mike/mrie/deploy/docker-compose.yml"
+    ],
+    "backups": {
+      "/home/mike/mrie/makefile": "/home/mike/mrie/.bumpcalver/backups/20261213_162559_719_makefile",
+      "/home/mike/mrie/pyproject.toml": "/home/mike/mrie/.bumpcalver/backups/20261213_162559_720_pyproject.toml",
+      "/home/mike/mrie/src/__init__.py": "/home/mike/mrie/.bumpcalver/backups/20261213_162559_720___init__.py",
+      "/home/mike/mrie/deploy/docker-compose.yml": "/home/mike/mrie/.bumpcalver/backups/20261213_162559_720_docker-compose.yml"
+    },
+    "git_tag": false,
+    "git_commit": false,
+    "git_commit_hash": null,
+    "git_tag_name": null
+  },
+  {
     "operation_id": "20261213_011419_935",
     "timestamp": "2026-12-13T01:14:19.941193",
     "version": "2026.12.13-001",
