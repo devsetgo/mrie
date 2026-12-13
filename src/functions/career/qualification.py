@@ -29,7 +29,7 @@ from typing import Any
 from openai.lib._pydantic import to_strict_json_schema
 from pydantic import ValidationError
 
-from ..ai import require_client
+from .. import openai_api
 from .policy_domain import SearchPolicyV1
 from .profile_domain import CareerProfileV1
 from .qualification_schema import SCHEMA_VERSION, QualificationOutput
@@ -221,29 +221,24 @@ async def call_model(
     model: str,
     envelope: Envelope,
     max_output_tokens: int,
-    timeout_seconds: float = 120,
 ) -> ModelAnswer:
     """
     One Responses API call with a strict JSON schema, no tools, store=False.
     Raises openai errors as they come (the caller retries) and
     InvalidModelOutput for an answer that doesn't parse.
     """
-    client = require_client("career qualification")
-    response = await client.responses.create(
+    response = await openai_api.respond(
+        "career_qualification",
         model=model,
         instructions=PROMPT,
         input=envelope.text,
-        text={
-            "format": {
-                "type": "json_schema",
-                "name": "qualification",
-                "schema": WIRE_SCHEMA,
-                "strict": True,
-            }
+        text_format={
+            "type": "json_schema",
+            "name": "qualification",
+            "schema": WIRE_SCHEMA,
+            "strict": True,
         },
         max_output_tokens=max_output_tokens,
-        store=False,
-        timeout=timeout_seconds,
     )
     usage = getattr(response, "usage", None)
     input_tokens = getattr(usage, "input_tokens", 0) or 0

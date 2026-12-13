@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from loguru import logger
 
-from src.functions import ai
+from src.functions import ai, openai_api
 
 SENTINEL = "zqxjournalsentinel"
 
@@ -40,12 +40,10 @@ def fake_ai(monkeypatch):
     }
 
     async def create(**kwargs):
-        message = SimpleNamespace(content=json.dumps(reply))
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+        return SimpleNamespace(output_text=json.dumps(reply))
 
-    completions = SimpleNamespace(create=create)
     monkeypatch.setattr(
-        ai, "_client", SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        openai_api, "_client", SimpleNamespace(responses=SimpleNamespace(create=create))
     )
 
 

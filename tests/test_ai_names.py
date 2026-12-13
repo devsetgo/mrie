@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.functions import ai
+from src.functions import ai, openai_api
 
 # ---- helpers ----
 
@@ -100,15 +100,13 @@ def test_capitalized_known_names_needs_a_mid_sentence_capital():
 
 def _fake_client(reply: dict):
     async def create(**kwargs):
-        message = SimpleNamespace(content=json.dumps(reply))
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+        return SimpleNamespace(output_text=json.dumps(reply))
 
-    completions = SimpleNamespace(create=create)
-    return SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    return SimpleNamespace(responses=SimpleNamespace(create=create))
 
 
 def _analyze(monkeypatch, content: str, reply: dict) -> dict:
-    monkeypatch.setattr(ai, "_client", _fake_client(reply))
+    monkeypatch.setattr(openai_api, "_client", _fake_client(reply))
     return asyncio.run(ai.get_analysis(content))
 
 

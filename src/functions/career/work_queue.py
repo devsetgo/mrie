@@ -52,7 +52,6 @@ from ...db_tables import (
     CareerOpportunities,
     CareerWorkItems,
 )
-from ...settings import settings
 from ..encrypt import decrypt_text, encrypt_text
 from ..module_access import ModuleUser
 from . import resume_service, spend
@@ -417,7 +416,6 @@ async def run_item(user: ModuleUser, item_id: str) -> RunResult:
             reservation.model,
             envelope,
             reservation.max_output_tokens,
-            timeout_seconds=settings.career_model_timeout_seconds,
         )
     except OutputLimitReached as cut:
         await spend.settle(reservation, cut.input_tokens, cut.output_tokens)
