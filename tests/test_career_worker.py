@@ -96,7 +96,7 @@ def ai_on(monkeypatch):
         monkeypatch.setattr(settings, "career_qualification_model", "test-model")
         monkeypatch.setattr(
             settings,
-            "career_model_prices",
+            "openai_model_prices",
             {"test-model": ModelPrice(input_per_mtok=1.0, output_per_mtok=10.0)},
         )
 

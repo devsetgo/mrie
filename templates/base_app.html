@@ -177,7 +177,8 @@
     {% block body %}{% endblock %}
 
     <footer class="text-center text-muted py-4 mt-4">
-      <small>&copy; Mike Ryan</small>
+      <small>&copy; Mike Ryan 1995-{{ current_year() }}</small><br>
+      <small class="opacity-75" style="font-size: 0.65rem;">v{{ app_version }}</small>
     </footer>
   </div>
 

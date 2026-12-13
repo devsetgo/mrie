@@ -52,15 +52,10 @@ from sqlalchemy.exc import OperationalError
 from ...db_init import async_db
 from ...db_tables import CareerAccounts, CareerUsageLedger
 from ...settings import ModelPrice, settings
+from .. import openai_api
 from ..module_access import ModuleUser
 
 Operation = Literal["qualification", "extraction", "triage", "discovery"]
-_MODEL_SETTING = {
-    "qualification": "career_qualification_model",
-    "extraction": "career_extraction_model",
-    "triage": "career_triage_model",
-    "discovery": "career_discovery_model",
-}
 # Conservative for English: real tokenizers average nearer 4 characters.
 CHARS_PER_TOKEN = 3
 # "uncertain": the call timed out, so it may have been billed. It keeps
@@ -140,7 +135,8 @@ async def _account(session, user_id: str) -> CareerAccounts | None:
 
 
 def _model_for(operation: Operation) -> str | None:
-    return getattr(settings, _MODEL_SETTING[operation])
+    # Each operation is the openai_api task "career_<operation>".
+    return openai_api.model_for(f"career_{operation}")
 
 
 async def reserve(
@@ -162,7 +158,7 @@ async def reserve(
     model = _model_for(operation)
     if not model:
         raise SpendRefused(Refusal.NO_MODEL)
-    price = settings.career_model_prices.get(model)
+    price = settings.openai_model_prices.get(model)
     if price is None:
         raise SpendRefused(Refusal.NO_PRICE)
 

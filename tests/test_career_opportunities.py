@@ -487,3 +487,31 @@ def test_dashboard_lists_imported_title(logged_in_client, career_on):
     page = client.get("/career")
     assert page.status_code == 200
     assert "Dashboard Visible Role" in page.text
+
+
+def test_truncated_posting_offers_the_full_paste(logged_in_client, career_on):
+    """A cut-off posting (too many paragraphs here) can be pasted again in full."""
+    client = logged_in_client
+    many = "\n".join(f"Duty {i}: run fictional widget operations." for i in range(450))
+    opp_id = _opp_id(_paste(client, description=many))
+    assert _opp(client, opp_id).completeness == "complete"
+    page = client.get(f"/career/opportunities/{opp_id}").text
+    assert "Paste the full description" in page
+    assert "Only the first part of this posting was kept." in page
+
+    r = _describe(client, opp_id, description=LONG)
+    assert r.headers["location"].endswith(
+        f"/career/opportunities/{opp_id}?msg=described"
+    )
+    snapshots = _rows(client, CareerJobSnapshots, _admin_id(client))
+    assert len(snapshots) == 2
+    page = client.get(f"/career/opportunities/{opp_id}").text
+    assert "Paste the full description" not in page
+
+
+def test_complete_posting_has_no_paste_form(logged_in_client, career_on):
+    client = logged_in_client
+    opp_id = _opp_id(_paste(client))
+    page = client.get(f"/career/opportunities/{opp_id}").text
+    assert "Paste the full description" not in page
+    assert "Add the missing details" not in page

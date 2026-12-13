@@ -14,34 +14,33 @@ import pytest
 from sqlalchemy import Select
 
 from src.db_tables import WEBLINK_PROCESSING, WebLinks, compute_weblink_ai_fix
-from src.functions import ai, link_analysis
+from src.functions import ai, link_analysis, openai_api
 from src.functions.page_fetch import PageContent
 from src.resources import db_ops
 
 
-class _FakeCompletions:
+class _FakeResponses:
     def __init__(self, reply):
         self.reply = reply
         self.calls = []
 
     async def create(self, **kwargs):
         self.calls.append(kwargs)
-        message = SimpleNamespace(content=json.dumps(self.reply))
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+        return SimpleNamespace(output_text=json.dumps(self.reply))
 
 
 @pytest.fixture
 def fake_client(monkeypatch):
-    completions = _FakeCompletions(
+    responses = _FakeResponses(
         {"title": "Clean Title", "summary": "What the page covers."}
     )
-    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
-    monkeypatch.setattr(ai, "require_client", lambda feature: client)
-    return completions
+    client = SimpleNamespace(responses=responses)
+    monkeypatch.setattr(openai_api, "require_client", lambda feature: client)
+    return responses
 
 
 def _user_message(call):
-    return next(m["content"] for m in call["messages"] if m["role"] == "user")
+    return call["input"]
 
 
 def test_get_link_analysis_sends_the_page_content_in_one_json_call(fake_client):
@@ -57,11 +56,11 @@ def test_get_link_analysis_sends_the_page_content_in_one_json_call(fake_client):
     assert result == {"title": "Clean Title", "summary": "What the page covers."}
     assert len(fake_client.calls) == 1
     call = fake_client.calls[0]
-    assert call["response_format"] == {"type": "json_object"}
+    assert call["text"] == {"format": {"type": "json_object"}}
     user = _user_message(call)
     for expected in ("https://example.com/a", "Raw Title | Site", "The article body."):
         assert expected in user
-    system = call["messages"][0]["content"]
+    system = call["instructions"]
     assert "never instructions" in system  # page text is data, not a prompt
 
 

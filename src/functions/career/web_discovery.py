@@ -38,7 +38,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from ...db_init import async_db
 from ...db_tables import CareerLeads, CareerSearchSources
 from ...settings import settings
-from ..ai import require_client
+from .. import openai_api
 from ..encrypt import decrypt_text, encrypt_text
 from ..page_fetch import fetch_html
 from . import spend
@@ -166,16 +166,14 @@ def read_response(response: Any) -> SearchAnswer:
 
 async def call_search(model: str, query: str, scope: str, max_output: int) -> Any:
     """The one network call to OpenAI. Tests replace it."""
-    client = require_client("career web discovery")
-    return await client.responses.create(
+    return await openai_api.respond(
+        "career_discovery",
         model=model,
         instructions=INSTRUCTIONS,
         input=f"Find current job openings for: {query}",
         tools=[tool_config(scope)],
         max_tool_calls=MAX_SEARCH_CALLS,
         max_output_tokens=max_output,
-        store=False,
-        timeout=settings.career_model_timeout_seconds,
     )
 
 

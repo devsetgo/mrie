@@ -191,8 +191,8 @@ kind.
   goes through `functions/career/spend.py`** (`reserve()` before, `settle()`
   or `release()` after): it enforces CAREER_AI_ENABLED, per-user pause and
   cap, and the site's daily/monthly caps. Each career job has its own
-  `CAREER_*_MODEL` setting (Notes keeps `OPENAI_MODEL`), and a model without
-  a `CAREER_MODEL_PRICES` entry is refused. Fit, eligibility and priority are
+  `CAREER_*_MODEL` setting (never falling back to `OPENAI_MODEL`), and a model
+  without an `OPENAI_MODEL_PRICES` entry is refused. Fit, eligibility and priority are
   deterministic (`functions/career/scoring.py`); the model only rates evidence.
   Qualification runs through the work queue (`functions/career/work_queue.py`:
   lease-claimed items, fenced writes, retries); the prompt is versioned in
@@ -236,7 +236,19 @@ All of `notes.py`/`web_links.py`/the write endpoints in `about.py` require
 endpoints themselves. `check_login` only inspects session shape — it's
 agnostic to how the session was populated.
 
-### Data layer
+### OpenAI calls (`src/functions/openai_api.py`)
+Every model call in the app, from any module, goes through
+`openai_api.respond()` / `respond_json()` with a task name from `TASKS`;
+nothing else builds a client or calls `client.responses`/`chat`. A task
+row names its model setting, whether it falls back to `OPENAI_MODEL`
+(Notes/Links/About do via `NOTES_MODEL`/`LINKS_MODEL`/`ABOUT_MODEL`; career
+tasks never do, so an unset career model never spends) and its timeout.
+A new AI feature (e.g. Trips) adds a task row and its `*_MODEL` setting.
+Calls use the Responses API with `store=False` and never send
+`temperature`: reasoning models reject anything but the default with a 400,
+which broke the Notes AI when the model changed. Prices for any model live
+in `OPENAI_MODEL_PRICES` (old name `CAREER_MODEL_PRICES` still read).
+
 - `src/db_tables.py` — SQLAlchemy models (`Users`, `Notes`, `NoteMetrics`,
   `WebLinks`, `Categories`, `Notifications`, `WebAuthnCredentials`,
   `AboutPage`, `AboutImages`, and the career tables `CareerProfiles`,
@@ -330,7 +342,7 @@ of these still guards the import — `src/functions/_optional_deps.py` provides
 no-op fallbacks for `tqdm`; `ai.py`, `youtube_helper.py`,
 `link_preview.py`, `demo_data.py` each wrap their optional import in `try/except
 ImportError` and either no-op or raise a clear `RuntimeError` at
-*call time* (for OpenAI, `get_client()`/`require_client()` in `ai.py` build the
+*call time* (for OpenAI, `get_client()`/`require_client()` in `openai_api.py` build the
 client lazily and say separately whether the package or `OPENAI_KEY` is
 missing). Screenshot capture needs `selenium` *and* a Chrome binary at
 `/usr/bin/google-chrome`; the production image has neither, so previews

@@ -244,10 +244,51 @@ def test_build_description_ids_and_hash():
     assert build_description(["First", "Second"]).content_hash != d.content_hash
 
 
-def test_long_paragraph_is_cut():
+def test_long_paragraph_is_split_between_sentences_not_cut():
+    sentences = [
+        f"Sentence number {i} about fictional widget duties." for i in range(120)
+    ]
+    d = build_description([" ".join(sentences)])
+    assert d.truncated is False
+    assert len(d.paragraphs) > 1
+    assert all(len(p.text) <= MAX_PARAGRAPH_CHARS for p in d.paragraphs)
+    assert all(p.text.endswith(".") for p in d.paragraphs)
+    assert d.text.replace("\n\n", " ") == " ".join(sentences)
+
+
+def test_one_very_long_sentence_is_split_at_spaces():
+    words = ["widget"] * 1000  # 6,999 chars, no sentence end
+    d = build_description([" ".join(words)])
+    assert d.truncated is False
+    assert all(len(p.text) <= MAX_PARAGRAPH_CHARS for p in d.paragraphs)
+    assert " ".join(p.text for p in d.paragraphs) == " ".join(words)
+
+
+def test_unbroken_text_is_still_kept_whole():
     d = build_description(["x" * (MAX_PARAGRAPH_CHARS + 500)])
-    assert len(d.paragraphs[0].text) == MAX_PARAGRAPH_CHARS
-    assert d.truncated is True
+    assert [len(p.text) for p in d.paragraphs] == [MAX_PARAGRAPH_CHARS, 500]
+    assert d.truncated is False
+
+
+def test_short_paragraphs_are_unchanged():
+    d = build_description(["First.", "Second.", "Third."])
+    assert [p.text for p in d.paragraphs] == ["First.", "Second.", "Third."]
+
+
+def test_pasted_page_text_without_blank_lines_keeps_every_line():
+    lines = (
+        ["About the role"]
+        + [
+            f"Line {i}: lead fictional widget teams and own delivery outcomes."
+            for i in range(60)
+        ]
+        + ["Qualifications", "Ten years of fictional widget leadership."]
+    )
+    paragraphs = text_to_paragraphs("\n".join(lines))
+    assert paragraphs == lines
+    d = build_description(paragraphs)
+    assert d.truncated is False
+    assert d.paragraphs[-1].text == "Ten years of fictional widget leadership."
 
 
 def test_too_many_paragraphs_stops():

@@ -150,7 +150,7 @@
 
 {% if describe_html %}
 <div class="card mb-4">
-  <div class="card-header">Add the missing details</div>
+  <div class="card-header">{% if detail.row.completeness == "complete" %}Paste the full description{% else %}Add the missing details{% endif %}</div>
   {# Library output: it escapes every value it renders. #}
   <div class="card-body">{{ describe_html | safe }}</div>
 </div>
@@ -162,7 +162,7 @@
     Description{% if detail.snapshot_captured_at %} <span class="text-muted small">captured {{ detail.snapshot_captured_at.strftime('%Y-%m-%d %H:%M') }} UTC</span>{% endif %}
   </div>
   <div class="card-body">
-    {% if detail.snapshot_truncated %}<p class="small text-warning">Very long posting: only the first part was kept.</p>{% endif %}
+    {% if detail.snapshot_truncated %}<p class="small text-warning">Only the first part of this posting was kept. Paste the full description below to have it assessed again.</p>{% endif %}
     {# Plain text only; external HTML is never rendered. The ids are what assessments cite. #}
     {% for p in detail.paragraphs %}
     <p id="{{ p.id }}"><span class="badge bg-light text-muted me-2">{{ p.id }}</span>{{ p.text }}</p>

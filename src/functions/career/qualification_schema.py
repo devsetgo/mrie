@@ -18,14 +18,33 @@ Author:
     MIT Licensed
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 SCHEMA_VERSION = "1.0"
-_ID = Field(max_length=12)
 _IDS = Field(default_factory=list, max_length=20)
-_SHORT = Field(max_length=500)
+
+
+def _clipped(limit: int) -> BeforeValidator:
+    """
+    Cuts free text to `limit` characters, ending in "...". The API schema
+    carries no maxLength (qualification.WIRE_SCHEMA), so the model doesn't
+    know the limit: a long posting drew rationales just over it, and
+    rejecting those failed every billed retry the same way. The prose is
+    advisory; IDs, enums and ratings stay strictly validated.
+    """
+
+    def clip(value):
+        if isinstance(value, str) and len(value) > limit:
+            return value[: limit - 1].rstrip() + "\u2026"
+        return value
+
+    return BeforeValidator(clip)
+
+
+ShortText = Annotated[str, _clipped(500), Field(max_length=500)]
+SummaryText = Annotated[str, _clipped(600), Field(max_length=600)]
 
 Confidence = Literal["high", "medium", "low"]
 Dimension = Literal[
@@ -53,7 +72,7 @@ class EducationRequirement(_Strict):
         "not_stated",
         "ambiguous",
     ]
-    required_discipline: str | None = _SHORT
+    required_discipline: ShortText | None
     candidate_meets: Literal["met", "not_met", "unknown"]
     evidence_ids: list[str] = _IDS
 
@@ -72,11 +91,11 @@ class WorkAuthorizationRequirement(_Strict):
 
 
 class MandatoryRequirement(_Strict):
-    requirement: str = _SHORT
+    requirement: ShortText
     match: Literal["met", "partially_met", "not_met", "unknown"]
     job_evidence_ids: list[str] = _IDS
     profile_fact_ids: list[str] = _IDS
-    rationale: str = _SHORT
+    rationale: ShortText
 
 
 class JobRequirements(_Strict):
@@ -98,7 +117,7 @@ class Scope(_Strict):
     strategic_authority: ScopeValue
     business_breadth: ScopeValue
     relative_level: Literal["advancement", "comparable", "reduced", "uncertain"]
-    relative_level_rationale: str = _SHORT
+    relative_level_rationale: ShortText
 
 
 class DimensionRating(_Strict):
@@ -108,11 +127,11 @@ class DimensionRating(_Strict):
     confidence: Confidence
     job_evidence_ids: list[str] = _IDS
     profile_fact_ids: list[str] = _IDS
-    rationale: str = _SHORT
+    rationale: ShortText
 
 
 class Claim(_Strict):
-    claim: str = _SHORT
+    claim: ShortText
     job_evidence_ids: list[str] = _IDS
     profile_fact_ids: list[str] = _IDS
 
@@ -123,13 +142,13 @@ class Barrier(Claim):
 
 class QualificationOutput(_Strict):
     schema_version: Literal["1.0"]
-    summary: str = Field(max_length=600)
+    summary: SummaryText
     job_requirements: JobRequirements
     scope: Scope
     dimensions: list[DimensionRating] = Field(min_length=6, max_length=6)
     differentiators: list[Claim] = Field(max_length=10)
     barriers: list[Barrier] = Field(max_length=10)
-    questions: list[str] = Field(max_length=10)
+    questions: list[ShortText] = Field(max_length=10)
     confidence: Confidence
     recommended_review: Literal["apply", "investigate", "deprioritize"]
     # An approved résumé's label, or None; never generated content.

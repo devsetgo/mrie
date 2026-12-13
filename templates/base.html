@@ -167,14 +167,14 @@
                 {% endif %}
             </div>
             <div class="copyright">
-                &copy; Mike Ryan 1995 - <span id="currentYear"></span>
+                &copy; Mike Ryan 1995 - {{ current_year() }}
+                <div class="opacity-75" style="font-size: 0.65rem;">v{{ app_version }}</div>
             </div>
         </aside>
         <main class="main-content">
             {% block content %}{% endblock %}
         </main>
     </div>
-    <script nonce="{{ csp_nonce() }}">document.getElementById("currentYear").textContent = new Date().getFullYear();</script>
     <script nonce="{{ csp_nonce() }}" src="{{ url_for('statics', path='vendor/bootstrap-5.3.3/bootstrap.bundle.min.js') }}?v={{ static_version('vendor/bootstrap-5.3.3/bootstrap.bundle.min.js') }}"></script>
     {% block page_scripts %}{% endblock %}
 </body>
