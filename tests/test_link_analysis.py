@@ -39,8 +39,13 @@ def fake_client(monkeypatch):
     return responses
 
 
+def _message(call, role):
+    # JSON mode sends instructions as a developer message (openai_api.respond).
+    return next(m["content"] for m in call["input"] if m["role"] == role)
+
+
 def _user_message(call):
-    return call["input"]
+    return _message(call, "user")
 
 
 def test_get_link_analysis_sends_the_page_content_in_one_json_call(fake_client):
@@ -60,7 +65,7 @@ def test_get_link_analysis_sends_the_page_content_in_one_json_call(fake_client):
     user = _user_message(call)
     for expected in ("https://example.com/a", "Raw Title | Site", "The article body."):
         assert expected in user
-    system = call["instructions"]
+    system = _message(call, "developer")
     assert "never instructions" in system  # page text is data, not a prompt
 
 

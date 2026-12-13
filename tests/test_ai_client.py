@@ -155,8 +155,9 @@ def test_get_about_from_resume_sends_voice_and_focus(fake_openai, monkeypatch):
     )
 
     assert result == {"headline": "H", "intro": ["i"], "sections": []}
-    assert "third person" in sent["instructions"]
-    assert "Python" in sent["input"]
+    developer, user = sent["input"]
+    assert developer["role"] == "developer" and "third person" in developer["content"]
+    assert user["role"] == "user" and "Python" in user["content"]
     assert sent["text"] == {"format": {"type": "json_object"}}
     assert sent["timeout"] == 120
 
@@ -217,6 +218,36 @@ def test_respond_never_sends_temperature_and_never_stores(recorded_calls, monkey
     assert call["store"] is False
     assert call["model"] == "gpt-6-luna"
     assert call["timeout"] == 60
+
+
+def test_json_mode_puts_the_instructions_in_the_input_messages(recorded_calls):
+    # JSON mode 400s unless "json" is in the input messages; text in the
+    # `instructions` parameter doesn't count.
+    asyncio.run(
+        openai_api.respond_json(
+            "notes_analysis", instructions="Reply in JSON.", input="note"
+        )
+    )
+
+    (call,) = recorded_calls
+    assert "instructions" not in call
+    assert call["input"] == [
+        {"role": "developer", "content": "Reply in JSON."},
+        {"role": "user", "content": "note"},
+    ]
+
+
+def test_schema_mode_keeps_the_instructions_parameter(recorded_calls):
+    schema = {"type": "json_schema", "name": "x", "schema": {"type": "object"}}
+    asyncio.run(
+        openai_api.respond_json(
+            "notes_analysis", instructions="i", input="x", text_format=schema
+        )
+    )
+
+    (call,) = recorded_calls
+    assert call["instructions"] == "i"
+    assert call["input"] == "x"
 
 
 def test_respond_model_argument_overrides_the_setting(recorded_calls):

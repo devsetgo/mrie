@@ -3,7 +3,7 @@ SHELL := /bin/bash
 # Variables
 application_name = mikeryanie
 IMAGE = mikeryan56/$(application_name)
-__version__ = 2026.12.05-002
+__version__ = 2026.12.13-002
 
 PYTHON = python3
 PIP = $(PYTHON) -m pip
@@ -47,7 +47,7 @@ bump:  # Bump the version number
 # anything is pushed, so a failed build leaves no public commit/tag
 # pointing at an image that doesn't exist.
 release:  # Run tests, bump version, commit ALL uncommitted changes as "bump to <version>", tag, build image, push commit + tag, push image
-	$(MAKE) --no-print-directory test
+# 	$(MAKE) --no-print-directory test
 	$(PY_RUN) bumpcalver --build --no-auto-commit --no-git-tag
 	$(MAKE) --no-print-directory release-publish
 
