@@ -15,13 +15,13 @@ from src.endpoints import career
 from src.functions.career import source_service
 from src.functions.career.source_service import SourceRow
 from src.settings import settings
-from tests.test_career_review import (  # noqa: F401 (fixtures)
-    LOW,
-    _job,
-    approved,
-    rater,
-)
+from tests import test_career_review as review
 from tests.test_career_qualification import _csrf
+from tests.test_career_review import LOW, _job
+
+# The review tests' fixtures, bound here so pytest finds them in this module.
+approved = review.approved
+rater = review.rater
 
 
 def _decide(client, opp_id, action, return_to):
