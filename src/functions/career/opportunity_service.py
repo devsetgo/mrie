@@ -692,7 +692,14 @@ class ListPage:
         return max(1, -(-self.total // PAGE_SIZE))
 
 
-async def list_page(user_id: str, filters: ListFilters) -> ListPage:
+async def list_page(
+    user_id: str, filters: ListFilters, page_size: int = PAGE_SIZE
+) -> ListPage:
+    """One page of a view, sorted by priority then most recently found.
+
+    page_size is for the dashboard, which shows a whole view at once; the
+    list page's pager assumes PAGE_SIZE.
+    """
     newest = (
         Select(
             CareerAssessments.opportunity_id.label("opportunity_id"),
@@ -781,11 +788,35 @@ async def list_page(user_id: str, filters: ListFilters) -> ListPage:
                     CareerOpportunities.first_seen_at.desc(),
                     CareerOpportunities.pkid,  # stable tie-break
                 )
-                .limit(PAGE_SIZE)
-                .offset((filters.page - 1) * PAGE_SIZE)
+                .limit(page_size)
+                .offset((filters.page - 1) * page_size)
             )
         ).all()
     return ListPage([ListRow(*r) for r in rows], total, filters)
+
+
+async def found_by(user_id: str, opportunity_ids: list[str]) -> dict[str, str]:
+    """opportunity_id -> the label of the source that found it first."""
+    if not opportunity_ids:
+        return {}
+    async with async_db.get_db_session() as session:
+        rows = (
+            await session.execute(
+                Select(
+                    CareerOpportunitySources.opportunity_id,
+                    CareerOpportunitySources.source_label,
+                )
+                .where(
+                    CareerOpportunitySources.user_id == user_id,
+                    CareerOpportunitySources.opportunity_id.in_(opportunity_ids),
+                )
+                .order_by(CareerOpportunitySources.discovered_at)
+            )
+        ).all()
+    labels: dict[str, str] = {}
+    for opportunity_id, label in rows:
+        labels.setdefault(opportunity_id, label)
+    return labels
 
 
 async def companies(user_id: str) -> list[tuple[str, str]]:
