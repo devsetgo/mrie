@@ -33,7 +33,7 @@ PRICE = ModelPrice(input_per_mtok=1.0, output_per_mtok=10.0)
 def ai_on(monkeypatch):
     monkeypatch.setattr(settings, "career_ai_enabled", True)
     monkeypatch.setattr(settings, "career_qualification_model", "test-model")
-    monkeypatch.setattr(settings, "career_model_prices", {"test-model": PRICE})
+    monkeypatch.setattr(settings, "openai_model_prices", {"test-model": PRICE})
     monkeypatch.setattr(settings, "career_max_output_tokens", 1000)
 
 
@@ -97,7 +97,7 @@ def test_refused_no_model(client, ai_on, monkeypatch):
 
 
 def test_refused_no_price(client, ai_on, monkeypatch):
-    monkeypatch.setattr(settings, "career_model_prices", {})
+    monkeypatch.setattr(settings, "openai_model_prices", {})
     assert refusal(client, mu(create_user(client))) == spend.Refusal.NO_PRICE
     assert rows(client) == []
 
@@ -236,7 +236,7 @@ def test_model_prices_from_env(monkeypatch):
         "CAREER_MODEL_PRICES",
         '{"m": {"input_per_mtok": 1.25, "output_per_mtok": 10}}',
     )
-    prices = Settings().career_model_prices
+    prices = Settings().openai_model_prices
     assert prices["m"] == ModelPrice(input_per_mtok=1.25, output_per_mtok=10)
 
 

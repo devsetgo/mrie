@@ -24,6 +24,7 @@ from src.db_tables import (
     CareerWorkItems,
     Users,
 )
+from src.functions import openai_api
 from src.functions.career import qualification, work_queue
 from src.functions.career.policy_domain import FIT_DIMENSIONS
 from src.functions.career.qualification_schema import QualificationOutput
@@ -217,7 +218,7 @@ class FakeModel:
         self.input_tokens = 1200
         self.output_tokens = 400
 
-    async def __call__(self, model, envelope, max_output_tokens, timeout_seconds=None):
+    async def __call__(self, model, envelope, max_output_tokens):
         self.envelopes.append(envelope)
         self.models.append(model)
         if self.mode == "error":
@@ -255,7 +256,7 @@ def ai_on(monkeypatch):
     monkeypatch.setattr(settings, "career_qualification_model", "test-model")
     monkeypatch.setattr(
         settings,
-        "career_model_prices",
+        "openai_model_prices",
         {"test-model": ModelPrice(input_per_mtok=1.0, output_per_mtok=10.0)},
     )
 
@@ -393,7 +394,7 @@ def test_ai_off_waits_then_assesses_once_on(approved, monkeypatch, fake):
     monkeypatch.setattr(settings, "career_qualification_model", "test-model")
     monkeypatch.setattr(
         settings,
-        "career_model_prices",
+        "openai_model_prices",
         {"test-model": ModelPrice(input_per_mtok=1.0, output_per_mtok=10.0)},
     )
     assert _assess(approved, opp).headers["location"].endswith("?msg=q_queued")
@@ -846,7 +847,7 @@ def _envelope():
 def test_call_model_request_shape(monkeypatch):
     envelope = _envelope()
     client = _FakeClient(_valid_output(envelope).model_dump_json())
-    monkeypatch.setattr(qualification, "require_client", lambda purpose: client)
+    monkeypatch.setattr(openai_api, "require_client", lambda purpose: client)
 
     answer = asyncio.run(qualification.call_model("test-model", envelope, 999))
 
@@ -867,7 +868,7 @@ def test_call_model_invalid_answer_raises_with_usage(monkeypatch):
     data = json.loads(_valid_output(envelope).model_dump_json())
     data["dimensions"][0]["dimension"] = "not-a-dimension"
     client = _FakeClient(json.dumps(data))
-    monkeypatch.setattr(qualification, "require_client", lambda purpose: client)
+    monkeypatch.setattr(openai_api, "require_client", lambda purpose: client)
 
     with pytest.raises(qualification.InvalidModelOutput) as caught:
         asyncio.run(qualification.call_model("test-model", envelope, 999))
@@ -879,7 +880,7 @@ def test_call_model_cut_off_answer_raises_output_limit(monkeypatch):
     envelope = _envelope()
     client = _FakeClient('{"summary": "trunc')
     client.status = ("incomplete", "max_output_tokens")
-    monkeypatch.setattr(qualification, "require_client", lambda purpose: client)
+    monkeypatch.setattr(openai_api, "require_client", lambda purpose: client)
 
     with pytest.raises(qualification.OutputLimitReached) as caught:
         asyncio.run(qualification.call_model("test-model", envelope, 999))

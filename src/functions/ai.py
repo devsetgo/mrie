@@ -2,7 +2,7 @@
 """
 This module contains functions for interacting with the OpenAI API.
 
-It uses the AsyncOpenAI client to make asynchronous requests to the API. The module analyzes a journal entry in a single call and generates titles and summaries for bookmarked links, and it filters person names out of the results.
+Model calls go through openai_api (the shared client, task->model table and Responses API helper). The module analyzes a journal entry in a single call and generates titles and summaries for bookmarked links, and it filters person names out of the results.
 
 Functions:
     get_analysis(content: str, mood_process: str = None) -> dict: Gets the tags, summary, mood analysis, and mood from the given content in one API call.
@@ -25,6 +25,7 @@ from loguru import logger
 
 from src.settings import settings
 
+from . import openai_api
 from ._names import names
 
 # Any Unicode letter, not just a-z: "[a-zA-Z]+" turned "José" into "Jos" and
@@ -37,93 +38,7 @@ try:
 except ImportError:
     HumanName = None
 
-try:
-    from openai import AsyncOpenAI
-except ImportError:
-    AsyncOpenAI = None
-
-
-def _client_unavailable_reason() -> Optional[str]:
-    """
-    Returns why no OpenAI client can be built, or None if one can.
-
-    The two preconditions fail for completely different reasons (a missing
-    package vs. a missing setting) and are fixed in completely different
-    places, so they're reported separately - a combined "not installed or
-    not configured" message sends you looking in the wrong place.
-    """
-    if AsyncOpenAI is None:
-        return (
-            "the 'openai' package is not installed (it is pinned in "
-            "requirements/prd.txt - see the optional-dependency pattern in "
-            "CLAUDE.md)"
-        )
-    if not settings.openai_key:
-        return "OPENAI_KEY is not set in the environment/.env"
-    return None
-
-
-_client = None
-
-
-def get_client():
-    """
-    Returns the shared AsyncOpenAI client, building it on first use.
-
-    Built lazily rather than at import time: the client used to be a
-    module-level constant, so a process that imported this module before
-    `openai` was installed kept reporting "AI disabled" for its whole
-    lifetime even once the package was present. Settings are still read
-    once per process, so changing OPENAI_KEY in .env does require a
-    restart (uvicorn's --reload watches .py files, not .env).
-    """
-    global _client
-    if _client is None and _client_unavailable_reason() is None:
-        _client = AsyncOpenAI(api_key=settings.openai_key.get_secret_value())
-    return _client
-
-
-def require_client(feature: str):
-    """
-    Returns a usable client or raises with the specific reason it can't.
-
-    `feature` names the caller's capability so the log says what was lost.
-    """
-    client = get_client()
-    if client is None:
-        raise RuntimeError(f"{feature} disabled - {_client_unavailable_reason()}")
-    return client
-
-
-_startup_reason = _client_unavailable_reason()
-if _startup_reason is not None:
-    logger.warning(f"OpenAI client unavailable at import - {_startup_reason}")
-
 mood_analysis = [mood[0] for mood in settings.mood_analysis_weights]
-
-timeout = 10
-temperature = 0.2
-
-
-def get_model_temperature(
-    model: str, requested_temperature: Optional[float] = None
-) -> float:
-    """
-    Get the appropriate temperature for the given model.
-
-    Args:
-        model (str): The OpenAI model name
-        requested_temperature (Optional[float], optional): The requested temperature
-
-    Returns:
-        float: The temperature to use for the model
-    """
-    # gpt-5-nano only supports temperature = 1 (default)
-    if model == "gpt-5-nano":
-        return 1.0
-
-    # For other models, use requested temperature or default
-    return requested_temperature if requested_temperature is not None else temperature
 
 
 async def get_analysis(content: str, mood_process: str = None) -> dict:
@@ -141,10 +56,7 @@ async def get_analysis(content: str, mood_process: str = None) -> dict:
     """
     logger.info("Starting get_analysis (single call)")
 
-    client = require_client("note analysis")
-
     moods_list = [m[0] for m in settings.mood_analysis_weights]
-    model = settings.openai_model
 
     system_prompt = (
         "Analyze this journal entry. Respond ONLY with valid JSON in exactly this shape:\n"
@@ -165,21 +77,12 @@ async def get_analysis(content: str, mood_process: str = None) -> dict:
     )
 
     try:
-        chat_completion = await client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": content},
-            ],
-            temperature=get_model_temperature(model),
-            response_format={"type": "json_object"},
+        parsed = await openai_api.respond_json(
+            "notes_analysis", instructions=system_prompt, input=content
         )
-        raw = chat_completion.choices[0].message.content
-        # Sizes only, here and below: the model's output restates the user's
-        # private journal entry (summary, person names), which is encrypted at
-        # rest and shouldn't be written to the log in the clear.
-        logger.debug(f"get_analysis raw response: {len(raw or '')} characters")
-        parsed = json.loads(raw)
+        if not parsed:
+            # JSON, but not an object: no tags/summary/mood to trust.
+            raise json.JSONDecodeError("not a JSON object", "", 0)
 
         raw_tags = parsed.get("tags", [])
         if not isinstance(raw_tags, list):
@@ -588,8 +491,6 @@ async def get_link_analysis(url: str, page=None) -> Dict[str, str]:
         {"title": str, "summary": str}. The title falls back to the page's
         own title, then the URL, if the model returns none.
     """
-    client = require_client("link analysis")
-
     parts = [f"URL: {url}"]
     if page is not None and not page.is_empty:
         parts.extend(
@@ -602,19 +503,9 @@ async def get_link_analysis(url: str, page=None) -> Dict[str, str]:
     else:
         parts.append("Page content: unavailable (the page could not be fetched)")
 
-    chat_completion = await client.chat.completions.create(
-        model=settings.openai_model,
-        messages=[
-            {"role": "system", "content": _LINK_SYSTEM_PROMPT},
-            {"role": "user", "content": "\n".join(parts)},
-        ],
-        temperature=get_model_temperature(settings.openai_model),
-        response_format={"type": "json_object"},
+    parsed = await openai_api.respond_json(
+        "link_analysis", instructions=_LINK_SYSTEM_PROMPT, input="\n".join(parts)
     )
-    raw = chat_completion.choices[0].message.content or "{}"
-    parsed = json.loads(raw)
-    if not isinstance(parsed, dict):
-        parsed = {}
 
     # Only surrounding quotes: strip_quotation_marks() would also eat the
     # apostrophe in "Python's".
@@ -715,8 +606,6 @@ async def get_about_from_resume(
         "paragraphs": [str], "highlights": [str]}]} - plain text throughout;
         the caller renders it through an autoescaping template.
     """
-    client = require_client("About page generation")
-
     system_prompt = _ABOUT_SYSTEM_PROMPT.format(
         voice=ABOUT_VOICES.get(voice, ABOUT_VOICES["first"])
     )
@@ -724,21 +613,10 @@ async def get_about_from_resume(
     if focus.strip():
         user_parts.append(f"Owner's note on what to emphasise: {focus.strip()[:500]}")
 
-    chat_completion = await client.chat.completions.create(
-        model=settings.openai_model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": "\n\n".join(user_parts)},
-        ],
-        temperature=get_model_temperature(settings.openai_model, 0.7),
-        response_format={"type": "json_object"},
-        # A full page is a much longer generation than a note analysis -
-        # reasoning models routinely take 30s+ here.
-        timeout=120,
+    parsed = await openai_api.respond_json(
+        "about_draft", instructions=system_prompt, input="\n\n".join(user_parts)
     )
-    raw = chat_completion.choices[0].message.content or "{}"
-    parsed = json.loads(raw)
-    content = _shape_about_content(parsed if isinstance(parsed, dict) else {})
+    content = _shape_about_content(parsed)
 
     logger.debug(
         f"get_about_from_resume: {len(content['sections'])} sections from "

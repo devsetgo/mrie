@@ -23,7 +23,7 @@ WORKER = textwrap.dedent(
     from src.settings import settings, ModelPrice
     settings.career_ai_enabled = True
     settings.career_qualification_model = "test-model"
-    settings.career_model_prices = {
+    settings.openai_model_prices = {
         "test-model": ModelPrice(input_per_mtok=1.0, output_per_mtok=10.0)
     }
     settings.career_max_output_tokens = 1000

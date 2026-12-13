@@ -158,7 +158,21 @@ class Settings(BaseSettings):
     default_timezone: str = "America/New_York"
     # OpenAI Settings
     openai_key: Optional[SecretStr] = None  # OpenAI API Key
-    openai_model: str = "gpt-5-nano"
+    # The default model for the non-career AI tasks; NOTES_MODEL,
+    # LINKS_MODEL and ABOUT_MODEL override it per task. The task -> model
+    # table lives in functions/openai_api.py (TASKS).
+    openai_model: str = "gpt-6-luna"
+    notes_model: Optional[str] = None
+    links_model: Optional[str] = None
+    about_model: Optional[str] = None
+    # Prices per model, as JSON: {"model-id": {"input_per_mtok": 1.25,
+    # "output_per_mtok": 10.0}}. Career refuses a model without a price (its
+    # spend caps can't be enforced without one). CAREER_MODEL_PRICES is the
+    # old name, still read.
+    openai_model_prices: dict[str, ModelPrice] = Field(
+        default_factory=dict,
+        validation_alias=AliasChoices("openai_model_prices", "career_model_prices"),
+    )
     mood_analysis_weights: list = [
         ("elated", 1),
         ("overjoyed", 0.875),
@@ -201,16 +215,12 @@ class Settings(BaseSettings):
     career_enabled: bool = False
     career_ai_enabled: bool = False
     career_search_enabled: bool = False
-    # One model per career job, separate from Notes' openai_model. No
+    # One model per career job; never falls back to openai_model. No
     # defaults: an unset model means that job never calls the API.
     career_qualification_model: Optional[str] = None
     career_extraction_model: Optional[str] = None
     career_triage_model: Optional[str] = None
     career_discovery_model: Optional[str] = None
-    # Prices per model, as JSON: {"model-id": {"input_per_mtok": 1.25,
-    # "output_per_mtok": 10.0}}. A model without a price is refused, never
-    # called: the spend caps can't be enforced without one.
-    career_model_prices: dict[str, ModelPrice] = Field(default_factory=dict)
     # Site-wide caps on career AI spend (USD), the admin included.
     career_monthly_ai_budget_usd: float = Field(30.0, ge=0)
     career_daily_ai_budget_usd: float = Field(3.0, ge=0)
@@ -255,6 +265,9 @@ class Settings(BaseSettings):
     mailgun_webhook_signing_key: Optional[SecretStr] = None
 
     @field_validator(
+        "notes_model",
+        "links_model",
+        "about_model",
         "career_qualification_model",
         "career_extraction_model",
         "career_triage_model",

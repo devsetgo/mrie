@@ -46,7 +46,7 @@ class Rater:
         self.by_title = {}
         self.calls = 0
 
-    async def __call__(self, model, envelope, max_output_tokens, timeout_seconds=None):
+    async def __call__(self, model, envelope, max_output_tokens):
         self.calls += 1
         title = envelope.payload["job"]["title"]
         ratings = self.by_title.get(title, self.default)
@@ -67,7 +67,7 @@ def approved(logged_in_client, monkeypatch, rater):
     monkeypatch.setattr(settings, "career_qualification_model", "test-model")
     monkeypatch.setattr(
         settings,
-        "career_model_prices",
+        "openai_model_prices",
         {"test-model": ModelPrice(input_per_mtok=1.0, output_per_mtok=10.0)},
     )
     _import_and_approve(logged_in_client, "profile")
