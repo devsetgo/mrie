@@ -42,6 +42,9 @@ always uses, regardless of `.env` — see `tests/conftest.py`). The test
 suite reads no `.env` at all (`MRIE_ENV_FILE=""`, set in conftest): every
 setting is its default or a conftest placeholder, as in CI, so local
 feature flags like `CAREER_ENABLED` or `CSP_ENFORCE` can't change results.
+It also strips every app setting from the shell environment before the app
+is imported (`tests/env_isolation.py`; VS Code's `python.terminal.useEnvFile`
+exports `.env` into the terminal) and reads no Docker secrets.
 
 Run a single test directly (skips pre-commit and coverage/badge generation):
 
