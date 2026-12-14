@@ -13,6 +13,11 @@
 	// Same layout the compose file used: the parent dir mounted at /workspaces.
 	"workspaceMount": "source=${localWorkspaceFolder}/..,target=/workspaces,type=bind,consistency=cached",
 	"workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+	// The GitHub CLI, for PRs, issues and Actions logs from the terminal (and
+	// for Claude Code, which opens PRs with it).
+	"features": {
+		"ghcr.io/devcontainers/features/github-cli:1": {}
+	},
 	// Share the host's Claude Code data (memory, transcripts, settings, login,
 	// skills) with the container, so it survives rebuilds. Runs on the host:
 	// it creates the mount sources if missing, then writes this project's
@@ -23,7 +28,9 @@
 	// claude-config's install.sh wrote with host paths resolve here too.
 	"mounts": [
 		"source=${localEnv:HOME}/.claude,target=${localEnv:HOME}/.claude,type=bind",
-		"source=${localEnv:HOME}/claude-config,target=${localEnv:HOME}/claude-config,type=bind"
+		"source=${localEnv:HOME}/claude-config,target=${localEnv:HOME}/claude-config,type=bind",
+		// gh's login (`gh auth login`, once), kept across rebuilds.
+		"source=mrie-gh-config,target=/home/vscode/.config/gh,type=volume"
 	],
 	"containerEnv": {
 		"CLAUDE_CONFIG_DIR": "${localEnv:HOME}/.claude",
@@ -44,7 +51,8 @@
 		5000,
 		32080
 	],
-	"postCreateCommand": "pip3 install --upgrade pip setuptools wheel && pip3 install -r requirements/dev.txt && sudo chmod 666 /var/run/docker.sock && alembic upgrade head",
+	// The chown: a new named volume (gh's config above) is owned by root.
+	"postCreateCommand": "sudo chown vscode:vscode /home/vscode/.config/gh && pip3 install --upgrade pip setuptools wheel && pip3 install -r requirements/dev.txt && sudo chmod 666 /var/run/docker.sock && alembic upgrade head",
 	// "postStartCommand": "",
 	"customizations": {
 		"vscode": {
