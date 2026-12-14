@@ -1,0 +1,141 @@
+# E9 — Gap review and résumé improvement
+
+Status: design, decided 2026-12-14. Not built yet. Slices E9a–E9d below.
+
+## Why
+
+Many "not met" results in fit assessments come from experience that the
+owner has but that isn't written down anywhere the assessment can see.
+Assessments read the structured **career profile** (`_profile_facts()` in
+`functions/career/qualification.py`). They never read the résumé file;
+résumés appear in the prompt only as labels. So there are two separate
+problems:
+
+1. **Missing from the profile.** The assessment can't credit it, so fit
+   scores are too low.
+2. **Missing from the résumé.** An employer can't see it, even after the
+   profile is fixed.
+
+E9 finds recurring gaps across assessments and lets the owner explain each
+one. Explained gaps become profile facts, and facts the résumé lacks go on
+a résumé worklist. Gaps the owner really has go on a learning list.
+
+## Decisions (owner, 2026-12-14)
+
+| Question | Decision |
+|---|---|
+| How "not on résumé" is detected | From assessments (missing profile facts). Each fact added is then checked against the default approved résumé's text, with no AI |
+| How gaps from many jobs are grouped | One AI grouping call (through `spend.py`) clusters gap texts into themes |
+| What "I have this" does | The owner writes a profile fact. It goes into the profile draft (approved as usual); then the owner picks which affected jobs to re-assess, shown with cost. Nothing re-assesses automatically |
+| Gaps the owner really has | Kept as a learning list, ranked by how many jobs ask for them |
+
+## Gap items (deterministic, no AI)
+
+They come from the **latest successful assessment** of each opportunity
+that isn't closed or dismissed (one user's rows only). Each item keeps the
+assessment it came from, so a re-assessment replaces its items:
+
+| Source in `QualificationOutput` | Becomes a gap item when |
+|---|---|
+| `job_requirements.mandatory_requirements[]` | `match` is `not_met`, `partially_met` or `unknown` |
+| `job_requirements.education` | `candidate_meets` is `not_met` |
+| `barriers[]` | always (severity kept) |
+| `dimensions[]` | `match` is 0 or 1, or `None` (not enough evidence) |
+
+An item stores its kind, the requirement/claim text, the match/severity,
+and the `job_evidence_ids`. It never stores profile text. The job paragraphs
+are shown from the stored snapshot. Work authorization is excluded: it isn't
+a résumé gap.
+
+## Themes (AI grouping)
+
+- New task row `career_gap_grouping` in `openai_api.TASKS`, with its own
+  `CAREER_GAP_MODEL` setting and no fallback to `OPENAI_MODEL`. A model
+  without an `OPENAI_MODEL_PRICES` entry is refused, as for every career
+  task. Reserve/settle through `spend.py`.
+- **Input: gap texts only** (requirement and claim text, which comes from
+  public job postings) plus the labels of existing themes. No profile facts,
+  résumé text, employer or salary.
+- Output (JSON mode, validated, rejected if invalid rather than repaired):
+  `themes: [{label, item_ids}]`. Every input id must appear exactly once.
+  An existing theme's label may be reused, so new items join it.
+- Prompt versioned in `functions/career/prompts/gap_grouping_v1.txt`, with its
+  hash stored on each grouping run (as for qualification).
+- Runs on demand (a "Group new gaps" button with the estimated cost), only
+  over items not yet in a theme. The owner can move an item to another
+  theme, or rename or merge themes, by hand. Themes the owner has decided on
+  are never relabelled by a later run.
+
+## Triage
+
+Each theme has a status: `open`, `have_it`, `real_gap` or `not_relevant`,
+plus a free-text note. It also shows how many open jobs it appears in and
+the items behind it (job title, requirement text, cited paragraphs).
+
+- **I have this.** A form for one fact: which employment record (or
+  Leadership/Skills/Projects), a statement, and an optional metric value and
+  unit. It is added to the **profile draft** through
+  `versioned_store` with `verification="owner_confirmed"` and
+  `source_ref="gap:<theme id>"`. Approving the draft works exactly as today.
+  After approval the theme lists its affected jobs with a "Re-assess
+  selected (n × est. $x)" button, which queues ordinary qualification work
+  items. Nothing is re-assessed automatically.
+- **Real gap.** Moves the theme to the learning list.
+- **Not relevant.** Hides the theme. New items from later assessments can
+  reopen it, and it is marked as reopened.
+
+## Résumé check and worklist (no AI)
+
+- For each fact added through gap review (`source_ref` starting `gap:`),
+  check the **default approved résumé's** extracted text. The fact counts as
+  "on résumé" when every distinctive term of the theme label (lower-cased,
+  stop words dropped) appears in that text. Otherwise it is "not on résumé
+  yet".
+- The owner can override this ("it's there, worded differently").
+- Uploading a new résumé re-runs the check; facts it now covers leave the
+  worklist.
+- Worklist page: facts not on the résumé, grouped by role, each with how many
+  jobs asked for it. It is a to-do list for editing the résumé by hand.
+  Writing the résumé is out of scope.
+
+## Learning list
+
+Themes marked `real_gap`, ranked by the number of open jobs that ask for
+them, with the note and a link to the jobs.
+
+## Data
+
+New tables, all with `user_id`; every query filters on it, with no admin
+bypass. Each goes into `export_service.EXPORTED_TABLES`:
+
+- `CareerGapItems`: `assessment_id`, `opportunity_id`, `kind`, `text`,
+  `match`, `severity`, `job_evidence_ids` (JSON), `theme_id` (nullable),
+  `created_at`.
+- `CareerGapThemes`: `label`, `status`, `note`, `reopened`, `created_at`,
+  `updated_at`, `decided_at`.
+- `CareerGapGroupingRuns`: `prompt_hash`, `model`, `item_count`,
+  `ledger_id`, `created_at`, `outcome`.
+- `CareerGapResumeChecks`: `fact_id`, `theme_id`, `resume_id`, `on_resume`,
+  `overridden`, `checked_at`.
+
+Item text comes from job postings, not private data, so it is stored plain
+like job snapshots. Notes and fact text follow the profile's rules.
+
+## Slices
+
+| Slice | Contents | AI |
+|---|---|---|
+| **E9a** | Tables + migration, gap extraction (on assessment success and a backfill over current assessments), a Gaps page with items grouped by exact normalized text, triage statuses | none |
+| **E9b** | `career_gap_grouping` task, `CAREER_GAP_MODEL`, prompt v1, grouping run with spend reserve/settle, manual move/rename/merge | 1 call per run |
+| **E9c** | "I have this" → fact into the profile draft; after approval, re-assess selected jobs with cost shown | qualification (existing), only on request |
+| **E9d** | Résumé check, override, re-check on upload; worklist page; learning list page | none |
+
+Each slice comes with tests in the style of `tests/test_career_*.py`, uses
+synthetic data, and is committed once `make test` passes.
+
+## Open points (not blocking E9a)
+
+- The term-match rule in the résumé check is deliberately simple; tune it
+  on real data after E9d.
+- Whether a dimension-level gap (for example "domain") is useful as a theme,
+  or just noise. Watch it in E9a and drop the kind if it is noise.
