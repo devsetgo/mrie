@@ -65,6 +65,7 @@ WIRE_SCHEMA = _without_string_lengths(
 # authorization, scope) is job text only, though its name doesn't say so.
 _JOB_ID_FIELDS = frozenset({"evidence_ids", "job_evidence_ids"})
 _FACT_ID_FIELDS = frozenset({"profile_fact_ids"})
+_DEFS = "$defs"
 # OpenAI's strict mode allows about 1,000 enum values per schema; the
 # output contract's own Literals use a few dozen of those.
 MAX_ENUM_IDS = 900
@@ -85,12 +86,12 @@ def wire_schema(paragraph_ids: frozenset[str], fact_ids: frozenset[str]) -> dict
         and fact_ids
         and len(paragraph_ids) + len(fact_ids) <= MAX_ENUM_IDS
     ):
-        schema["$defs"]["JobParagraphId"] = {
+        schema[_DEFS]["JobParagraphId"] = {
             "type": "string",
             "enum": sorted(paragraph_ids, key=_natural),
             "description": "A job paragraph id (job.paragraphs[].id).",
         }
-        schema["$defs"]["ProfileFactId"] = {
+        schema[_DEFS]["ProfileFactId"] = {
             "type": "string",
             "enum": sorted(fact_ids, key=_natural),
             "description": "A candidate fact id (candidate.facts[].id).",
@@ -99,7 +100,7 @@ def wire_schema(paragraph_ids: frozenset[str], fact_ids: frozenset[str]) -> dict
             **dict.fromkeys(_JOB_ID_FIELDS, "#/$defs/JobParagraphId"),
             **dict.fromkeys(_FACT_ID_FIELDS, "#/$defs/ProfileFactId"),
         }
-    for definition in schema["$defs"].values():
+    for definition in schema[_DEFS].values():
         for name, prop in definition.get("properties", {}).items():
             if name in refs:
                 prop["items"] = {"$ref": refs[name]}

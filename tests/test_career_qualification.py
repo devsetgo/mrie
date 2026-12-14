@@ -614,7 +614,8 @@ def test_over_long_text_is_clipped_not_rejected():
     raw["questions"] = ["z" * 900]
     output = QualificationOutput.model_validate(raw)
     rationale = output.dimensions[0].rationale
-    assert len(rationale) == 500 and rationale.endswith("\u2026")
+    assert len(rationale) == 500
+    assert rationale.endswith("\u2026")
     assert len(output.summary) == 600
     assert len(output.questions[0]) == 500
     short = _stub_output()
