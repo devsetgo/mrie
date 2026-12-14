@@ -110,7 +110,7 @@ db-backup:  # Write a consistent snapshot of the production SQLite DB (from the 
 
 test:  # Run tests and generate coverage report
 	pre-commit run -a
-	PYTHONPATH=. $(PY_RUN) pytest -n auto --maxprocesses=8
+	PYTHONPATH=. $(PY_RUN) pytest -n auto --maxprocesses=8 --cov-report=html
 	sed -i 's|<source>$(CURDIR)</source>|<source>/github/workspace/mrie</source>|' coverage.xml
 	$(PY_RUN) genbadge coverage -i coverage.xml
 
