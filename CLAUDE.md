@@ -38,7 +38,10 @@ Local dev defaults to `DB_DRIVER=sqlite`, a file at
 devcontainer's `postCreateCommand` runs `alembic upgrade head` against it
 on container creation. Set `DB_DRIVER=memory` in `.env` instead for a
 quick, disposable in-memory DB (this is what the automated test suite
-always uses, regardless of `.env` — see `tests/conftest.py`). The test
+always uses, regardless of `.env` — see `tests/conftest.py`). Each xdist
+worker builds the schema and demo data once (`demo_template` fixture), and
+every `client` test starts from its own copy of it (SQLite backup API), not
+from a fresh `create_tables()` + seed. The test
 suite reads no `.env` at all (`MRIE_ENV_FILE=""`, set in conftest): every
 setting is its default or a conftest placeholder, as in CI, so local
 feature flags like `CAREER_ENABLED` or `CSP_ENFORCE` can't change results.
