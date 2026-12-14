@@ -385,7 +385,8 @@ def test_too_few_dimensions_and_long_summary():
         QualificationOutput.model_validate(data)
     # Over-long prose is clipped, not rejected (qualification_schema._clipped).
     clipped = QualificationOutput.model_validate(valid_dict(summary="x" * 601))
-    assert len(clipped.summary) == 600 and clipped.summary.endswith("\u2026")
+    assert len(clipped.summary) == 600
+    assert clipped.summary.endswith("\u2026")
     assert make(summary="x" * 600).summary == "x" * 600
 
 

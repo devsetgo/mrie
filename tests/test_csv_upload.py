@@ -46,7 +46,8 @@ def test_missing_or_empty_file_is_a_400(content, filename):
 
 def test_non_utf8_file_is_a_400_not_a_500():
     # Excel's plain "CSV" is cp1252.
+    content = "my_note\ncafé\n".encode("cp1252")
     with pytest.raises(HTTPException) as excinfo:
-        _read("my_note\ncafé\n".encode("cp1252"))
+        _read(content)
     assert excinfo.value.status_code == 400
     assert excinfo.value.detail == NOT_UTF8_MESSAGE
