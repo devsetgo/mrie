@@ -20,7 +20,7 @@ deliberate, not an oversight.
 make install-dev     # pip install requirements/dev.txt (includes prd.txt)
 make install-optional  # pip install requirements/optional.txt (selenium, silly, tqdm)
 make run-dev          # uvicorn with --reload, port 5000
-make test             # pre-commit run -a && pytest -n auto --maxprocesses=8 (parallel; + coverage badge); on a host whose python3 is < 3.14 it runs via `uv run --python 3.14` (PY_RUN in the makefile)
+make test             # pre-commit run -a && pytest -n auto --maxprocesses=8 (parallel; + coverage badge, HTML report in htmlcov/; CI writes coverage.xml only); on a host whose python3 is < 3.14 it runs via `uv run --python 3.14` (PY_RUN in the makefile)
 make cleanup          # same as `make ruff`
 make ruff             # ruff check --fix, then ruff format, on src/ and tests/
 make cache            # clean __pycache__ / .pytest_cache
@@ -38,7 +38,10 @@ Local dev defaults to `DB_DRIVER=sqlite`, a file at
 devcontainer's `postCreateCommand` runs `alembic upgrade head` against it
 on container creation. Set `DB_DRIVER=memory` in `.env` instead for a
 quick, disposable in-memory DB (this is what the automated test suite
-always uses, regardless of `.env` — see `tests/conftest.py`). The test
+always uses, regardless of `.env` — see `tests/conftest.py`). Each xdist
+worker builds the schema and demo data once (`demo_template` fixture), and
+every `client` test starts from its own copy of it (SQLite backup API), not
+from a fresh `create_tables()` + seed. The test
 suite reads no `.env` at all (`MRIE_ENV_FILE=""`, set in conftest): every
 setting is its default or a conftest placeholder, as in CI, so local
 feature flags like `CAREER_ENABLED` or `CSP_ENFORCE` can't change results.
