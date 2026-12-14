@@ -79,11 +79,12 @@ jobs:
         with:
           python-version: '3.14'
 
+      # setup-uv publishes no floating major tag (v10), so it is pinned exactly.
       # uv installs the same pinned requirements several times faster than
       # pip, into the setup-python interpreter (--system), and caches the
       # downloaded wheels between runs.
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: requirements/*.txt
