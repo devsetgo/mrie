@@ -1,8 +1,22 @@
 name: Testing
 
+# One workflow, so the test suite runs once per push (issue #40): the Test
+# job runs it in parallel and uploads coverage.xml, and the SonarCloud job
+# scans with that file instead of running the suite again.
 on:
   pull_request:
+  # push to main keeps SonarCloud's baseline current: without it main was
+  # never re-analyzed after a merge, so its issue list went stale and every
+  # PR was compared against an old snapshot.
+  push:
+    branches: [main]
   workflow_dispatch:
+
+# A newer push to the same PR cancels the run still in progress. Pushes to
+# main always finish (each one is a Sonar baseline).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -15,16 +29,23 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: '3.14'
-          cache: 'pip'
 
-      - name: Install dev dependencies
-        run: pip install -r requirements/dev.txt
+      # The hooks bring their own environments (ruff is pinned by rev in
+      # .pre-commit-config.yaml), so this job needs only pre-commit itself,
+      # at dev.txt's pin, not the whole of requirements/dev.txt.
+      - name: Install pre-commit
+        run: pip install "$(grep -E '^pre-commit==' requirements/dev.txt | cut -d' ' -f1)"
 
+      - name: Cache pre-commit hook environments
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      # The ruff-check hook covers every file, src/ and tests/ included, and
+      # fails on anything it can't fix, so no separate `ruff check` step.
       - name: Run pre-commit hooks (ruff + hygiene checks)
-        run: pre-commit run -a
-
-      - name: Check lint (ruff)
-        run: ruff check src tests
+        run: pre-commit run -a --show-diff-on-failure
 
   test:
     name: Test
@@ -57,10 +78,19 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: '3.14'
-          cache: 'pip'
+
+      # setup-uv publishes no floating major tag (v10), so it is pinned exactly.
+      # uv installs the same pinned requirements several times faster than
+      # pip, into the setup-python interpreter (--system), and caches the
+      # downloaded wheels between runs.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: requirements/*.txt
 
       - name: Install dependencies
-        run: pip install -r requirements/dev.txt
+        run: uv pip install --system -r requirements/dev.txt
 
       # The pytest run uses the in-memory DB (create_tables()), so this is
       # the only place CI exercises the real migration path production
@@ -72,5 +102,44 @@ jobs:
           DB_DRIVER: sqlite
           DB_DIRECTORY: ${{ runner.temp }}/ci-db
 
+      # -n auto: one worker per vCPU (pytest-xdist). pyproject.toml's addopts
+      # write coverage.xml (scoped to src by [tool.coverage.run]); pytest-cov
+      # combines the workers' data.
       - name: Test with pytest
-        run: PYTHONPATH=. pytest
+        run: PYTHONPATH=. pytest -n auto
+
+      - name: Upload coverage.xml for SonarCloud
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          retention-days: 1
+          if-no-files-found: error
+
+  sonarcloud:
+    name: SonarCloud
+    needs: test
+    runs-on: ubuntu-latest
+    # Skip SonarCloud for Dependabot PRs (secrets not available)
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # Shallow clones should be disabled for a better relevancy of analysis
+
+      # The Test job's checkout is at the same runner path as this one, so the
+      # <source> paths in coverage.xml resolve here without rewriting.
+      - name: Download coverage.xml from the Test job
+        uses: actions/download-artifact@v8
+        with:
+          name: coverage-xml
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@v8.5.1
+        with:
+          projectBaseDir: .
+          args: >
+            -Dsonar.python.coverage.reportPaths=coverage.xml
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # Needed to get PR information, if any
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
