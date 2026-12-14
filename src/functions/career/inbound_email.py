@@ -101,6 +101,17 @@ class Reject(StrEnum):
 
 
 REJECT_LABELS = {
+    Reject.BAD_SIGNATURE: (
+        "Mailgun's signature didn't match: the site's webhook signing key may "
+        "not be the one Mailgun uses."
+    ),
+    Reject.STALE: (
+        "Its Mailgun timestamp was more than 15 minutes off: check the server's clock."
+    ),
+    Reject.UNKNOWN_RECIPIENT: (
+        "It was sent to an address this site doesn't accept now: a different "
+        "domain from the site's inbound domain, or this source is disabled."
+    ),
     Reject.NOT_CONFIRMED: "Confirm your address on the Email alerts page first.",
     Reject.WRONG_SENDER: "It wasn't forwarded from your confirmed address.",
     Reject.NOT_AUTHENTICATED: "The sender couldn't be authenticated (SPF/DKIM).",
@@ -130,12 +141,15 @@ def new_token() -> str:
     return "".join(secrets.choice(alphabet) for _ in range(20))
 
 
-def token_from_recipient(recipient: str) -> str | None:
-    """The token from jobs-<token>@<inbound domain>, else None."""
+def token_from_recipient(recipient: str, *, any_domain: bool = False) -> str | None:
+    """
+    The token from jobs-<token>@<inbound domain>, else None. any_domain only
+    finds whose source a refusal belongs to; it never accepts mail.
+    """
     domain = (settings.career_inbound_domain or "").lower()
     for _, addr in getaddresses([recipient or ""]):
         local, _, host = addr.lower().partition("@")
-        if host == domain and local.startswith(ADDRESS_PREFIX):
+        if (any_domain or host == domain) and local.startswith(ADDRESS_PREFIX):
             token = local.removeprefix(ADDRESS_PREFIX)
             if _TOKEN.fullmatch(token):
                 return token
@@ -337,6 +351,40 @@ async def _note_rejection(source_id: str, reason: Reject) -> None:
         await session.commit()
 
 
+async def _note_refusal_by_token(recipient: str, reason: Reject) -> None:
+    """
+    Records a refusal made before the source was known (signature, timestamp,
+    domain, disabled source) on the source whose token the address carries, so
+    a misconfiguration shows on the Sources page instead of only in the log.
+    Only a label is written; the message is still refused. The token is the
+    user's private address, so only someone who has it can set the label.
+    """
+    user_token = token_from_recipient(recipient, any_domain=True)
+    if user_token is None:
+        return
+    async with async_db.get_db_session() as session:
+        await session.execute(
+            update(CareerSearchSources)
+            .where(
+                CareerSearchSources.provider == PROVIDER,
+                CareerSearchSources.board_key == user_token,
+            )
+            .values(last_error_code=f"inbound_{reason}")
+        )
+        await session.commit()
+
+
+def _envelope_problem(form) -> Reject | None:
+    """Mailgun's signature and timestamp: is this really Mailgun, just now?"""
+    timestamp = str(form.get("timestamp") or "")
+    token = str(form.get("token") or "")
+    if not signature_ok(timestamp, token, str(form.get("signature") or "")):
+        return Reject.BAD_SIGNATURE
+    if not fresh(timestamp):
+        return Reject.STALE
+    return None
+
+
 async def _find_source(
     user_token: str,
 ) -> tuple[CareerSearchSources, CareerEmailSettings | None] | None:
@@ -426,20 +474,21 @@ async def receive(form) -> Received:
     the user's source due. Never raises for bad input.
     """
     if not configured():
+        # No signing key: nothing can be verified, and the Sources page
+        # already says receiving isn't set up.
         return Received(False, Reject.OFF)
-    timestamp = str(form.get("timestamp") or "")
-    token = str(form.get("token") or "")
-    if not signature_ok(timestamp, token, str(form.get("signature") or "")):
-        return Received(False, Reject.BAD_SIGNATURE)
-    if not fresh(timestamp):
-        return Received(False, Reject.STALE)
-    user_token = token_from_recipient(str(form.get("recipient") or ""))
-    if user_token is None:
-        return Received(False, Reject.UNKNOWN_RECIPIENT)
-    found = await _find_source(user_token)
+    recipient = str(form.get("recipient") or "")
+    found = None
+    reason = _envelope_problem(form)
+    if reason is None:
+        user_token = token_from_recipient(recipient)
+        found = await _find_source(user_token) if user_token else None
+        reason = None if found else Reject.UNKNOWN_RECIPIENT
     if found is None:
-        return Received(False, Reject.UNKNOWN_RECIPIENT)
+        await _note_refusal_by_token(recipient, reason)
+        return Received(False, reason)
     source, prefs = found
+    token = str(form.get("token") or "")
     reason = _sender_problem(form, prefs)
     if reason:
         await _note_rejection(source.pkid, reason)

@@ -4,7 +4,7 @@
 {% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/sources">Sources</a> / Leads{% endblock %}
 {% block body %}
 {% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
-<p class="text-muted">Pages a web search cited that couldn't be confirmed as job postings: the page couldn't be read, or didn't look like a posting. They aren't jobs until you import one, and they never raise alerts. Import adds it like a pasted link; dismiss means it won't be suggested again.</p>
+<p class="text-muted">Pages a web search cited, or links in a forwarded email, that couldn't be confirmed as job postings: the page couldn't be read, or didn't look like a posting. They aren't jobs until you import one, and they never raise alerts. Import adds it like a pasted link; dismiss means it won't be suggested again.</p>
 <div class="card">
   {% if leads %}
   <ul class="list-group list-group-flush">
