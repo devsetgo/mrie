@@ -577,7 +577,7 @@ def test_a_valid_post_keeps_only_the_encrypted_links(mail_ready):
     assert "Zebra" not in _stored_text(client)
     assert SUBJECT not in _stored_text(client)
     row = _source_row(client, source.pkid)
-    assert abs((row.next_due_at - _now()).total_seconds()) <= 30
+    assert row.next_due_at <= _now()  # due for the next worker pass
     assert row.last_error_code is None
 
 

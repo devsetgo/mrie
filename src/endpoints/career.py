@@ -24,7 +24,7 @@ Author:
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, Self
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -200,33 +200,64 @@ class SeedImportForm(FormModel):
     )
 
 
+# Everything new is listed on the dashboard, up to this many (a big board's
+# first run can import hundreds); the rest are one click away.
+DASHBOARD_NEW_LIMIT = 100
+# Source statuses that need the user to look (source_service.STATUS_LABELS).
+SOURCE_ATTENTION = ("error", "rate_limited", "invalid", "auth", "waiting")
+
+
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def career_dashboard(
-    request: Request, career_user: ModuleUser = Depends(require_career)
+    request: Request,
+    msg: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
 ):
-    documents = [
-        (kind, await kind.store.get_state(career_user.user_id))
-        for kind in (PROFILE, POLICY)
-    ]
+    """The daily starting page: what's new, what to act on, what's broken."""
+    uid = career_user.user_id
+    documents = [(kind, await kind.store.get_state(uid)) for kind in (PROFILE, POLICY)]
+    new = await opportunity_service.list_page(
+        uid, opportunity_service.ListFilters(view="new"), DASHBOARD_NEW_LIMIT
+    )
+    shortlisted = await opportunity_service.list_page(
+        uid,
+        opportunity_service.ListFilters(view="shortlisted"),
+        DASHBOARD_NEW_LIMIT,
+    )
+    to_apply = [o for o in shortlisted.rows if not o.applied]
+    sources = await source_service.list_sources(uid)
+    followups = await application_service.followups_due(
+        uid, datetime.now() + timedelta(days=1)
+    )
     return templates.TemplateResponse(
         request=request,
         name="career/dashboard.html",
         context={
+            "message": OPPORTUNITY_MESSAGES.get(msg or ""),
             "ai_enabled": settings.career_ai_enabled,
             "search_enabled": settings.career_search_enabled,
             "documents": documents,
-            "opportunities": await opportunity_service.list_opportunities(
-                career_user.user_id, limit=5
+            "new": new,
+            "high_new": sum(
+                o.priority in review_service.HIGH_PRIORITY_TIERS for o in new.rows
             ),
-            "alerts": await review_service.unread_alerts(career_user.user_id),
-            "followups": await application_service.followups_due(
-                career_user.user_id, datetime.now() + timedelta(days=1)
+            "found_by": await opportunity_service.found_by(
+                uid, [o.pkid for o in new.rows + to_apply]
             ),
+            "to_apply": to_apply,
+            "new_leads": await web_discovery.count_new_leads(uid),
+            "sources": sources,
+            "attention": [s for s in sources if s.status in SOURCE_ATTENTION],
+            "status_labels": source_service.STATUS_LABELS,
+            "alerts": await review_service.unread_alerts(uid),
+            "followups": followups,
             "csrf_token": issue_csrf_token(request),
+            # first_seen_at is naive UTC (opportunity_service._now)
+            "recent_since": datetime.now(UTC).replace(tzinfo=None) - timedelta(days=1),
             "resumes": [
                 r
-                for r in await resume_service.list_resumes(career_user.user_id)
+                for r in await resume_service.list_resumes(uid)
                 if r.approved_at and not r.retired_at
             ],
         },
@@ -1054,6 +1085,9 @@ async def opportunity_review(
         raise HTTPException(status_code=404)
     if result is review_service.ReviewResult.BAD_ACTION:
         raise HTTPException(status_code=400, detail="Unknown review action.")
+    # A fixed value, never a URL: the dashboard's quick actions come back to it.
+    if form.get("return_to") == "dashboard":
+        return _see_other(f"/career?msg=r_{result.value}#new")
     return _see_other(f"{OPPORTUNITIES_URL}/{opportunity_id}?msg=r_{result.value}")
 
 
