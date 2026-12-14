@@ -16,7 +16,17 @@
 	// The GitHub CLI, for PRs, issues and Actions logs from the terminal (and
 	// for Claude Code, which opens PRs with it).
 	"features": {
-		"ghcr.io/devcontainers/features/github-cli:1": {}
+		"ghcr.io/devcontainers/features/github-cli:1": {},
+		// A current Docker CLI with buildx and compose, talking to the host's
+		// Docker (Docker Desktop through WSL), so `make release` can build and
+		// push the image from inside the container. The feature mounts the
+		// host socket itself and fixes its group on every start: the host
+		// socket's group ID doesn't match the container's docker group, which
+		// a one-time chmod in postCreateCommand only fixed until the next start.
+		// moby=false: Docker CE's CLI, closer to Docker Desktop's engine.
+		"ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
+			"moby": false
+		}
 	},
 	// Share the host's Claude Code data (memory, transcripts, settings, login,
 	// skills) with the container, so it survives rebuilds. Runs on the host:
@@ -41,8 +51,6 @@
 	"runArgs": [
 		"--init",
 		"--privileged",
-		"-v",
-		"/var/run/docker.sock:/var/run/docker.sock",
 		// CLAUDE_CODE_PROJECT_DIR_NAME, written by initializeCommand above.
 		"--env-file",
 		"${localWorkspaceFolder}/.devcontainer/.claude.env"
@@ -52,7 +60,7 @@
 		32080
 	],
 	// The chown: a new named volume (gh's config above) is owned by root.
-	"postCreateCommand": "sudo chown vscode:vscode /home/vscode/.config/gh && pip3 install --upgrade pip setuptools wheel && pip3 install -r requirements/dev.txt && sudo chmod 666 /var/run/docker.sock && alembic upgrade head",
+	"postCreateCommand": "sudo chown vscode:vscode /home/vscode/.config/gh && pip3 install --upgrade pip setuptools wheel && pip3 install -r requirements/dev.txt && alembic upgrade head",
 	// "postStartCommand": "",
 	"customizations": {
 		"vscode": {
