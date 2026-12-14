@@ -129,6 +129,7 @@ like job snapshots. Notes and fact text follow the profile's rules.
 | **E9b** | `career_gap_grouping` task, `CAREER_GAP_MODEL`, prompt v1, grouping run with spend reserve/settle, manual move/rename/merge | 1 call per run |
 | **E9c** | "I have this" → fact into the profile draft; after approval, re-assess selected jobs with cost shown | qualification (existing), only on request |
 | **E9d** | Résumé check, override, re-check on upload; worklist page; learning list page | none |
+| **E9e** | Investigation only (see below): a chat for working through résumé improvements, possibly drafting new résumé versions | to be decided |
 
 Each slice comes with tests in the style of `tests/test_career_*.py`, uses
 synthetic data, and is committed once `make test` passes.
@@ -139,3 +140,34 @@ synthetic data, and is committed once `make test` passes.
   on real data after E9d.
 - Whether a dimension-level gap (for example "domain") is useful as a theme,
   or just noise. Watch it in E9a and drop the kind if it is noise.
+
+## E9e — résumé chat (to investigate, 2026-12-14)
+
+The owner isn't sure yet what this should be. E9e is an investigation that
+ends in a short proposal; nothing gets built before the owner picks an
+option. Questions it should answer:
+
+- **What the chat is for.** Talking through one gap theme ("tell me about
+  the Kubernetes work at <employer>") until it becomes a profile fact; or
+  rewording résumé bullets; or drafting a whole new résumé version for a
+  kind of role.
+- **What the model may see.** Profile facts and résumé text are private:
+  everything else in the career module sends the model only job text plus
+  the profile envelope. The chat needs a clear rule for what goes in
+  (per-conversation consent? only the facts for one role?).
+- **Where its output goes.** Anything the chat produces should land as a
+  draft the owner approves (a profile-draft fact, or a new résumé
+  *version* stored like an upload), never directly in approved data. Résumé
+  content never changes after upload (CLAUDE.md), so a chat-made résumé
+  would be a new version.
+- **Format of a generated résumé.** Text/Markdown to edit, a DOCX built
+  from the facts, or only bullets to paste into the owner's own document.
+- **Cost.** A chat is many calls. It needs its own task row and model
+  setting, a per-conversation cap, and it goes through `spend.py` like
+  every career call.
+- **Storage.** Whether conversations are kept (encrypted, like résumés), or
+  only their approved outputs.
+
+The likely smallest useful version is a chat scoped to one gap theme, whose
+only output is a proposed fact for E9c. Confirm this after E9a–E9d are in
+use.
