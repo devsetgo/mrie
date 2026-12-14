@@ -59,15 +59,17 @@ def test_optional_secret_stays_unset_without_a_file(secret_files):
 def test_session_secret_key_is_required_outside_dev(secret_files, monkeypatch):
     # A per-process random key would differ between uvicorn workers.
     monkeypatch.setenv("RELEASE_ENV", "prd")
+    settings_cls = _settings_for(secret_files)
     with pytest.raises(ValueError, match="SESSION_SECRET_KEY"):
-        _settings_for(secret_files)()
+        settings_cls()
 
 
 def test_short_session_secret_key_is_refused_outside_dev(secret_files, monkeypatch):
     monkeypatch.setenv("RELEASE_ENV", "prd")
     monkeypatch.setenv("SESSION_SECRET_KEY", "too-short")
+    settings_cls = _settings_for(secret_files)
     with pytest.raises(ValueError, match="at least 32"):
-        _settings_for(secret_files)()
+        settings_cls()
 
 
 @pytest.mark.parametrize("name", ["REGISTRATION_BOOTSTRAP_TOKEN", "ADMIN_USER"])
@@ -78,8 +80,9 @@ def test_unfilled_template_value_is_refused_outside_dev(
     monkeypatch.setenv("RELEASE_ENV", "prd")
     monkeypatch.setenv("SESSION_SECRET_KEY", "k" * 32)
     monkeypatch.setenv(name, "__FILL_ME__")
+    settings_cls = _settings_for(secret_files)
     with pytest.raises(ValueError, match=name):
-        _settings_for(secret_files)()
+        settings_cls()
 
 
 def test_filled_production_settings_load(secret_files, monkeypatch):
@@ -104,7 +107,8 @@ def test_startup_error_does_not_print_secrets(secret_files, monkeypatch):
     # hide_input_in_errors is inherited from Settings (pydantic merges
     # model_config), so this exercises the real setting.
     monkeypatch.setenv("RELEASE_ENV", "prd")
+    settings_cls = _settings_for(secret_files)
     with pytest.raises(ValueError) as excinfo:
-        _settings_for(secret_files)()
+        settings_cls()
     assert "the-phrase" not in str(excinfo.value)
     assert "the-salt" not in str(excinfo.value)

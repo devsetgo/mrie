@@ -156,8 +156,10 @@ def test_get_about_from_resume_sends_voice_and_focus(fake_openai, monkeypatch):
 
     assert result == {"headline": "H", "intro": ["i"], "sections": []}
     developer, user = sent["input"]
-    assert developer["role"] == "developer" and "third person" in developer["content"]
-    assert user["role"] == "user" and "Python" in user["content"]
+    assert developer["role"] == "developer"
+    assert "third person" in developer["content"]
+    assert user["role"] == "user"
+    assert "Python" in user["content"]
     assert sent["text"] == {"format": {"type": "json_object"}}
     assert sent["timeout"] == 120
 

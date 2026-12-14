@@ -270,6 +270,20 @@ class Description:
 _SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+")
 
 
+def _cut_long_sentence(sentence: str) -> tuple[list[str], str]:
+    """
+    Cuts a sentence over MAX_PARAGRAPH_CHARS at a space (or hard, if there is
+    none in its second half); returns the full-size pieces and what is left.
+    """
+    heads: list[str] = []
+    while len(sentence) > MAX_PARAGRAPH_CHARS:
+        cut = sentence.rfind(" ", 0, MAX_PARAGRAPH_CHARS + 1)
+        cut = cut if cut > MAX_PARAGRAPH_CHARS // 2 else MAX_PARAGRAPH_CHARS
+        heads.append(sentence[:cut].strip())
+        sentence = sentence[cut:].strip()
+    return heads, sentence
+
+
 def _split_long(text: str) -> list[str]:
     """
     A paragraph over MAX_PARAGRAPH_CHARS as several, split between sentences
@@ -280,14 +294,11 @@ def _split_long(text: str) -> list[str]:
     pieces: list[str] = []
     current = ""
     for sentence in _SENTENCE_END.split(text):
-        while len(sentence) > MAX_PARAGRAPH_CHARS:
-            cut = sentence.rfind(" ", 0, MAX_PARAGRAPH_CHARS + 1)
-            cut = cut if cut > MAX_PARAGRAPH_CHARS // 2 else MAX_PARAGRAPH_CHARS
-            head, sentence = sentence[:cut].strip(), sentence[cut:].strip()
-            if current:
-                pieces.append(current)
-                current = ""
-            pieces.append(head)
+        heads, sentence = _cut_long_sentence(sentence)
+        if heads and current:
+            pieces.append(current)
+            current = ""
+        pieces.extend(heads)
         if current and len(current) + 1 + len(sentence) > MAX_PARAGRAPH_CHARS:
             pieces.append(current)
             current = sentence
