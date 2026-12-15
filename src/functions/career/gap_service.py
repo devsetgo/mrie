@@ -107,6 +107,14 @@ class GapGroup:
         return len({i.opportunity_id for i in self.items})
 
     @property
+    def jobs(self) -> list[GapItem]:
+        """One item per job, for listing the jobs that ask for this."""
+        seen: dict[str, GapItem] = {}
+        for item in self.items:
+            seen.setdefault(item.opportunity_id, item)
+        return list(seen.values())
+
+    @property
     def texts(self) -> list[tuple[str, str]]:
         """(key, text) for each distinct gap text in this group."""
         seen: dict[str, str] = {}

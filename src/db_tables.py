@@ -1081,3 +1081,26 @@ class CareerGapGroupingRuns(schema_base, async_db.Base):
     item_count = Column(Integer, nullable=False, default=0)
     theme_count = Column(Integer, nullable=False, default=0)
     ledger_id = Column(String, nullable=True)  # CareerUsageLedger.pkid
+
+
+class CareerGapResumeOverrides(schema_base, async_db.Base):
+    """
+    "It's on my résumé, worded differently" for one gap-review fact (E9d).
+    The automatic check is computed on each page load from the default
+    résumé's text, so only this decision is stored. It holds for that one
+    résumé: a new default résumé is checked again from scratch.
+    """
+
+    __tablename__ = "career_gap_resume_overrides"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "fact_id", "resume_id", name="uq_career_gap_resume_override"
+        ),
+        {"comment": "Gap-review facts the user says a résumé already covers"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    fact_id = Column(String(20), nullable=False)  # profile fact id, f-xxxxxxxx
+    resume_id = Column(
+        String, ForeignKey("career_resumes.pkid"), nullable=False, index=True
+    )

@@ -245,7 +245,12 @@ kind.
   `functions/career/gap_facts.py`) adds one owner-confirmed fact to the
   profile draft under an employment record, tagged `source_ref="gap:<theme
   id>"` (the only link back to the theme), refuses while the profile wizard
-  is open, and re-assesses only the theme's jobs the owner ticks.
+  is open, and re-assesses only the theme's jobs the owner ticks. The
+  résumé worklist (E9d, `functions/career/gap_resume.py`) checks those facts
+  against the default résumé's text on every page load (no AI, nothing
+  cached); only the owner's "worded differently" override is stored
+  (`CareerGapResumeOverrides`, per résumé, so a new default is checked
+  afresh). `/career/gaps/learning` lists `real_gap` themes by job count.
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 
@@ -277,7 +282,7 @@ in `OPENAI_MODEL_PRICES` (old name `CAREER_MODEL_PRICES` still read).
   `CareerUsageLedger`, `CareerWorkItems`, `CareerAssessments`, `CareerEvents`,
   `CareerNotificationOutbox`, `CareerApplications`, `CareerSearchSources`,
   `CareerSearchRuns`, `CareerGapThemes`, `CareerGapThemeTexts`,
-  `CareerGapGroupingRuns`). Notes'
+  `CareerGapGroupingRuns`, `CareerGapResumeOverrides`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`

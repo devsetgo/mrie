@@ -141,6 +141,8 @@
 {% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
 <p class="text-muted">What your newest assessments found missing or weak, across {{ report.jobs_assessed }} assessed job{{ 's' if report.jobs_assessed != 1 }} (dismissed jobs left out). Assessments judge your career profile, not your résumé file, so a gap often means experience you have that isn't in your profile yet. Mark each one: <em>I have this</em>, <em>Real gap</em> (goes to your learning list), or <em>Not relevant</em>.</p>
 
+<p class="small"><a href="/career/gaps/resume">Résumé worklist</a> · <a href="/career/gaps/learning">Learning list</a></p>
+
 <div class="card mb-4">
   <div class="card-header">Group similar gaps</div>
   <div class="card-body">
