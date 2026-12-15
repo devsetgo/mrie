@@ -1,0 +1,71 @@
+{% extends "base_app.html" %}
+{% block page_title %}Fit gaps{% endblock %}
+{% block page_head_title %}Fit gaps{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / Fit gaps{% endblock %}
+{% macro gap_card(g, actions) %}
+<li class="list-group-item">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+    <div class="text-break">
+      <strong>{{ g.label }}</strong>
+      <span class="badge bg-secondary ms-1">{{ g.job_count }} job{{ 's' if g.job_count != 1 }}</span>
+      {% if g.reopened %}<span class="badge bg-warning text-dark ms-1">back: a newer assessment still finds it</span>{% endif %}
+      {% if g.note %}<div class="small text-muted">Note: {{ g.note }}</div>{% endif %}
+    </div>
+  </div>
+  {% if g.items %}
+  <details class="mt-2">
+    <summary class="small">Where it came from</summary>
+    <ul class="small mt-2 mb-0">
+      {% for i in g.items %}
+      <li>
+        <a href="/career/opportunities/{{ i.opportunity_id }}">{{ i.job_title }}</a>{% if i.company %} · {{ i.company }}{% endif %} · {{ i.detail }}
+        {% if i.text != g.label %}<div class="text-muted">{{ i.text }}</div>{% endif %}
+        {% for e in i.evidence %}<blockquote class="text-muted border-start ps-2 mb-1">{{ e }}</blockquote>{% endfor %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if g.key %}
+  <form method="post" class="d-flex flex-wrap gap-1 mt-2 align-items-center" action="/career/gaps/{{ g.key }}/{{ g.status }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="text" name="note" maxlength="500" class="form-control form-control-sm w-auto flex-grow-1" placeholder="Note (optional)" value="{{ g.note or '' }}" aria-label="Note for {{ g.label }}">
+    {% for s in actions %}
+    <button type="submit" class="btn btn-sm {{ 'btn-primary' if s == 'have_it' else 'btn-outline-secondary' }}" formaction="/career/gaps/{{ g.key }}/{{ s }}">{{ status_labels[s] }}</button>
+    {% endfor %}
+  </form>
+  {% endif %}
+</li>
+{% endmacro %}
+{% block body %}
+{% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
+<p class="text-muted">What your newest assessments found missing or weak, across {{ report.jobs_assessed }} assessed job{{ 's' if report.jobs_assessed != 1 }} (dismissed jobs left out). Assessments judge your career profile, not your résumé file, so a gap often means experience you have that isn't in your profile yet. Mark each one: <em>I have this</em>, <em>Real gap</em> (goes to your learning list), or <em>Not relevant</em>.</p>
+
+{% set open_gaps = report.with_status('open') %}
+<div class="card mb-4">
+  <div class="card-header">Open ({{ open_gaps | length }})</div>
+  {% if open_gaps %}
+  <ul class="list-group list-group-flush">
+    {% for g in open_gaps %}{{ gap_card(g, ['have_it', 'real_gap', 'not_relevant']) }}{% endfor %}
+  </ul>
+  {% else %}
+  <div class="card-body text-muted">{% if report.jobs_assessed %}No open gaps.{% else %}No assessed jobs yet.{% endif %}</div>
+  {% endif %}
+</div>
+
+{% for status, title, actions in [
+  ('have_it', 'Experience you have', ['real_gap', 'not_relevant', 'open']),
+  ('real_gap', 'Learning list', ['have_it', 'not_relevant', 'open']),
+  ('not_relevant', 'Not relevant', ['open']),
+] %}
+{% set groups = report.with_status(status) %}
+{% if groups %}
+<div class="card mb-4">
+  <div class="card-header">{{ title }} ({{ groups | length }})</div>
+  <ul class="list-group list-group-flush">
+    {% for g in groups %}{{ gap_card(g, actions) }}{% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endfor %}
+{% endblock %}

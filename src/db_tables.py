@@ -1020,3 +1020,42 @@ class CareerSearchRuns(schema_base, async_db.Base):
     counts_json = Column(JSON, nullable=False, default=dict)
     error_code = Column(String(50), nullable=True)
     complete_snapshot = Column(Boolean, nullable=False, default=False)
+
+
+class CareerGapThemes(schema_base, async_db.Base):
+    """
+    A fit gap the user has triaged (E9, docs/career/E9_RESUME_GAPS.md). Gap
+    items themselves aren't stored: they are read from the latest
+    assessments each time. Only the user's decision is kept: have_it,
+    real_gap, not_relevant (or back to open).
+    """
+
+    __tablename__ = "career_gap_themes"
+    __table_args__ = {"comment": "Career fit gaps the user has triaged"}
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    # The label can echo the candidate (barrier text), so it's encrypted.
+    encrypted_label = Column(LargeBinary, nullable=False)
+    status = Column(String(20), nullable=False, default="open")
+    encrypted_note = Column(LargeBinary, nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    key_version = Column(Integer, nullable=False, default=1)
+
+
+class CareerGapThemeTexts(schema_base, async_db.Base):
+    """
+    Which gap texts belong to which theme. E9a maps each distinct normalized
+    text to its own theme; E9b's grouping maps several texts to one.
+    """
+
+    __tablename__ = "career_gap_theme_texts"
+    __table_args__ = (
+        UniqueConstraint("user_id", "text_hash", name="uq_career_gap_text"),
+        {"comment": "Gap texts mapped to their triaged theme"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    text_hash = Column(String(64), nullable=False)  # gap_service.text_hash()
+    theme_id = Column(
+        String, ForeignKey("career_gap_themes.pkid"), nullable=False, index=True
+    )
