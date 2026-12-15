@@ -233,6 +233,11 @@ kind.
   the Mailgun signature, the private recipient and the confirmed-sender
   checks, keep only job links (never the body), and answer bare status
   codes (406 to refuse), never a redirect.
+  Fit gaps (`functions/career/gap_service.py`, E9 in
+  `docs/career/E9_RESUME_GAPS.md`) are read from each job's newest
+  assessment on every page load and never copied out of the encrypted
+  results; only the user's triage is stored (`CareerGapThemes`, keyed by a
+  per-user hash of the normalized gap text).
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 
@@ -263,7 +268,7 @@ in `OPENAI_MODEL_PRICES` (old name `CAREER_MODEL_PRICES` still read).
   `CareerOpportunitySources`, `CareerJobSnapshots`, `CareerAccounts`,
   `CareerUsageLedger`, `CareerWorkItems`, `CareerAssessments`, `CareerEvents`,
   `CareerNotificationOutbox`, `CareerApplications`, `CareerSearchSources`,
-  `CareerSearchRuns`). Notes'
+  `CareerSearchRuns`, `CareerGapThemes`, `CareerGapThemeTexts`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`

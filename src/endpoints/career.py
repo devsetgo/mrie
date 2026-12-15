@@ -22,6 +22,7 @@ Author:
 """
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -42,6 +43,7 @@ from ..functions.career import (
     application_service,
     email_service,
     export_service,
+    gap_service,
     inbound_email,
     metrics_service,
     opportunity_service,
@@ -2095,3 +2097,62 @@ async def email_action(action: str, career_user: ModuleUser = Depends(require_ca
         await email_service.retry_failed(uid)
         return _see_other(f"{EMAIL_URL}?msg=retried")
     raise HTTPException(status_code=404)
+
+
+# --- fit gaps (E9a, docs/career/E9_RESUME_GAPS.md) --------------------------------
+
+GAPS_URL = "/career/gaps"
+GAP_KEY = re.compile(r"^[0-9a-f]{64}$")
+GAP_MESSAGES = {
+    "have_it": (
+        "success",
+        "Marked as experience you have. Adding it to your profile comes next (E9c).",
+    ),
+    "real_gap": ("info", "Moved to your learning list."),
+    "not_relevant": (
+        "info",
+        "Hidden. It comes back if a newer assessment still finds it.",
+    ),
+    "open": ("info", "Moved back to open."),
+}
+GAP_STATUS_LABELS = {
+    "have_it": "I have this",
+    "real_gap": "Real gap",
+    "not_relevant": "Not relevant",
+    "open": "Reopen",
+}
+
+
+@router.get("/gaps", response_class=HTMLResponse)
+async def gaps_page(
+    request: Request,
+    msg: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    return templates.TemplateResponse(
+        request=request,
+        name="career/gaps.html",
+        context={
+            "report": await gap_service.gap_report(career_user.user_id),
+            "status_labels": GAP_STATUS_LABELS,
+            "message": GAP_MESSAGES.get(msg or ""),
+            "csrf_token": issue_csrf_token(request),
+        },
+    )
+
+
+@router.post("/gaps/{key}/{status}", dependencies=CAREER_POST, responses=NOT_FOUND)
+async def gap_action(
+    request: Request,
+    key: str,
+    status: str,
+    career_user: ModuleUser = Depends(require_career),
+):
+    if not GAP_KEY.fullmatch(key) or status not in gap_service.STATUSES:
+        raise HTTPException(status_code=404)
+    note = (await request.form()).get("note")
+    if not await gap_service.set_status(
+        career_user.user_id, key, status, note if isinstance(note, str) else None
+    ):
+        raise HTTPException(status_code=404)
+    return _see_other(f"{GAPS_URL}?msg={status}")
