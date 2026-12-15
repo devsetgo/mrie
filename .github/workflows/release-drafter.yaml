@@ -1,14 +1,15 @@
 name: Release Drafter
 
 on:
+  # Drafts the next release notes as pull requests merge into main.
   push:
-    # branches to consider in the event; optional, defaults to all
     branches:
       - main
-  # pull_request, not pull_request_target: GitHub now blocks
-  # pull_request_target on public repos by default (every run was a
-  # startup_failure). PRs here come from branches in this repo, where
-  # pull_request's token can still label; fork PRs just go unlabelled.
+  # Labels each PR from its branch name (autolabeler in
+  # .github/release-drafter.yml). pull_request, not pull_request_target:
+  # GitHub now blocks pull_request_target on public repos by default (every
+  # run was a startup_failure). PRs here come from branches in this repo,
+  # where pull_request's token can still label; fork PRs go unlabelled.
   pull_request:
     types: [opened, reopened, synchronize]
 
@@ -17,19 +18,23 @@ permissions:
 
 jobs:
   update_release_draft:
+    if: github.event_name == 'push'
     permissions:
       # write permission is required to create a github release
       contents: write
-      # write permission is required for autolabeler
-      # otherwise, read permission is required at least
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: release-drafter/release-drafter@v7.11.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  autolabel:
+    # From v7 the main action only drafts; labelling is its own action.
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
       pull-requests: write
     runs-on: ubuntu-latest
     steps:
-      # Drafts your next Release notes as Pull Requests are merged into "main"
-      - uses: release-drafter/release-drafter@v7.11.0
-        # (Optional) specify config name to use, relative to .github/. Default: release-drafter.yml
-        # with:
-        #   config-name: my-config.yml
-        #   disable-autolabeler: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: release-drafter/release-drafter/autolabeler@v7.11.0
