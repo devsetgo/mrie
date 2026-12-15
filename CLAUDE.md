@@ -241,7 +241,11 @@ kind.
   (`CAREER_GAP_MODEL`, spend operation `gap_grouping`, prompt in
   `prompts/gap_grouping_v1.txt`) sends only the loose gap texts and theme
   labels, never profile, résumé, job or employer; an answer that breaks a
-  rule is rejected, not repaired.
+  rule is rejected, not repaired. "I have this" (E9c,
+  `functions/career/gap_facts.py`) adds one owner-confirmed fact to the
+  profile draft under an employment record, tagged `source_ref="gap:<theme
+  id>"` (the only link back to the theme), refuses while the profile wizard
+  is open, and re-assesses only the theme's jobs the owner ticks.
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 

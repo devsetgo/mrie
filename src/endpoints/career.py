@@ -22,6 +22,7 @@ Author:
 """
 
 import json
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -43,6 +44,7 @@ from ..functions.career import (
     application_service,
     email_service,
     export_service,
+    gap_facts,
     gap_service,
     inbound_email,
     metrics_service,
@@ -2099,15 +2101,34 @@ async def email_action(action: str, career_user: ModuleUser = Depends(require_ca
     raise HTTPException(status_code=404)
 
 
-# --- fit gaps (E9a/E9b, docs/career/E9_RESUME_GAPS.md) ---------------------------
+# --- fit gaps (E9a-E9c, docs/career/E9_RESUME_GAPS.md) ---------------------------
 
 GAPS_URL = "/career/gaps"
 GAP_KEY = re.compile(r"^[0-9a-f]{64}$")
 GAP_MESSAGES = {
     "have_it": (
         "success",
-        "Marked as experience you have. Adding it to your profile comes next (E9c).",
+        "Marked as experience you have. Add it to your profile below, so "
+        "assessments can credit it.",
     ),
+    "fact_added": (
+        "success",
+        "Added to your profile draft. Approve the draft on the Profile page, "
+        "then re-assess the jobs here.",
+    ),
+    "fact_no_profile": (
+        "warning",
+        "Add an employment record to your profile first: the fact goes under one.",
+    ),
+    "fact_wizard_open": (
+        "warning",
+        "Your profile is being edited. Finish or discard that edit first, so "
+        "this doesn't overwrite it.",
+    ),
+    "fact_bad_role": ("warning", "Pick one of your employment records."),
+    "fact_empty": ("warning", "Write what you did."),
+    "fact_duplicate": ("info", "That fact is already under this role."),
+    "reassess_none": ("info", "No jobs picked, or none could be queued."),
     "real_gap": ("info", "Moved to your learning list."),
     "not_relevant": (
         "info",
@@ -2152,21 +2173,93 @@ async def gaps_page(
     given = gap_service.grouping_input(report)
     estimate = gap_service.estimate_micros(len(given.payload))
     run = await gap_service.last_run(uid)
+    state = await profile_store.get_state(uid)
+    assess = await gap_facts.estimate_micros(uid)
+    message = GAP_MESSAGES.get(msg or "")
+    if msg and msg.startswith("reassess_") and msg[9:].isdigit():
+        count = int(msg[9:])
+        message = (
+            "success",
+            f"Queued {count} job{'s' if count != 1 else ''} for assessment. "
+            "Reload this page when they're done.",
+        )
     return templates.TemplateResponse(
         request=request,
         name="career/gaps.html",
         context={
             "report": report,
+            "have_it": await gap_facts.have_it_views(uid, report),
+            "roles": gap_facts.roles(state.draft or state.active),
+            "profile_editing": state.wizard_state is not None,
+            "assess_usd": None if assess is None else assess / 1_000_000,
             "loose": len(given.gaps),
             "estimate_usd": None if estimate is None else estimate / 1_000_000,
             "ai_on": settings.career_ai_enabled,
             "last_run": run,
             "run_labels": GAP_RUN_LABELS,
             "status_labels": GAP_STATUS_LABELS,
-            "message": GAP_MESSAGES.get(msg or ""),
+            "message": message,
             "csrf_token": issue_csrf_token(request),
         },
     )
+
+
+def _float_or_none(value) -> float | None:
+    try:
+        number = float(value) if isinstance(value, str) and value.strip() else None
+    except ValueError:
+        return None
+    return number if number is not None and math.isfinite(number) else None
+
+
+@router.post("/gaps/{key}/fact", dependencies=CAREER_POST, responses=NOT_FOUND)
+async def gap_add_fact(
+    request: Request,
+    key: str,
+    career_user: ModuleUser = Depends(require_career),
+):
+    """I have this: one owner-confirmed fact into the profile draft (E9c)."""
+    uid = career_user.user_id
+    if not GAP_KEY.fullmatch(key):
+        raise HTTPException(status_code=404)
+    form = await request.form()
+    role, statement, unit = (form.get(n) for n in ("role", "statement", "metric_unit"))
+    outcome = await gap_facts.add_fact(
+        uid,
+        await gap_service.gap_report(uid),
+        key,
+        int(role) if isinstance(role, str) and role.isdigit() else -1,
+        statement if isinstance(statement, str) else "",
+        _float_or_none(form.get("metric_value")),
+        unit if isinstance(unit, str) else None,
+    )
+    if outcome is gap_facts.AddOutcome.NOT_FOUND:
+        raise HTTPException(status_code=404)
+    return _see_other(f"{GAPS_URL}?msg={outcome.value}")
+
+
+@router.post("/gaps/{key}/reassess", dependencies=CAREER_POST, responses=NOT_FOUND)
+async def gap_reassess(
+    request: Request,
+    key: str,
+    background: BackgroundTasks,
+    career_user: ModuleUser = Depends(require_career),
+):
+    """Re-assess the jobs the owner picked from a have_it theme (E9c)."""
+    uid = career_user.user_id
+    if not GAP_KEY.fullmatch(key):
+        raise HTTPException(status_code=404)
+    form = await request.form()
+    picked = [v for v in form.getlist("job") if isinstance(v, str)]
+    queued = await gap_facts.reassess(
+        uid, await gap_service.gap_report(uid), key, picked
+    )
+    if queued is None:
+        raise HTTPException(status_code=404)
+    if not queued:
+        return _see_other(f"{GAPS_URL}?msg=reassess_none")
+    background.add_task(work_queue.run_due_items, career_user)
+    return _see_other(f"{GAPS_URL}?msg=reassess_{queued}")
 
 
 @router.post("/gaps/group", dependencies=CAREER_POST)
