@@ -1059,3 +1059,25 @@ class CareerGapThemeTexts(schema_base, async_db.Base):
     theme_id = Column(
         String, ForeignKey("career_gap_themes.pkid"), nullable=False, index=True
     )
+
+
+class CareerGapGroupingRuns(schema_base, async_db.Base):
+    """
+    One AI grouping of fit gaps into themes (E9b). Holds no gap text: only
+    when, which model and prompt, counts and how it ended.
+    """
+
+    __tablename__ = "career_gap_grouping_runs"
+    __table_args__ = {"comment": "History of AI fit-gap grouping runs"}
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    started_at = Column(DateTime, nullable=False, index=True)
+    ended_at = Column(DateTime, nullable=True)
+    # running, succeeded, refused, invalid_output, api_error, timeout
+    outcome = Column(String(20), nullable=False, default="running")
+    error_code = Column(String(50), nullable=True)
+    model = Column(String(100), nullable=True)
+    prompt_hash = Column(String(64), nullable=False)
+    item_count = Column(Integer, nullable=False, default=0)
+    theme_count = Column(Integer, nullable=False, default=0)
+    ledger_id = Column(String, nullable=True)  # CareerUsageLedger.pkid

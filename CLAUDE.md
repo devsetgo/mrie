@@ -237,7 +237,11 @@ kind.
   `docs/career/E9_RESUME_GAPS.md`) are read from each job's newest
   assessment on every page load and never copied out of the encrypted
   results; only the user's triage is stored (`CareerGapThemes`, keyed by a
-  per-user hash of the normalized gap text).
+  per-user hash of the normalized gap text). AI grouping into themes
+  (`CAREER_GAP_MODEL`, spend operation `gap_grouping`, prompt in
+  `prompts/gap_grouping_v1.txt`) sends only the loose gap texts and theme
+  labels, never profile, résumé, job or employer; an answer that breaks a
+  rule is rejected, not repaired.
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 
@@ -268,7 +272,8 @@ in `OPENAI_MODEL_PRICES` (old name `CAREER_MODEL_PRICES` still read).
   `CareerOpportunitySources`, `CareerJobSnapshots`, `CareerAccounts`,
   `CareerUsageLedger`, `CareerWorkItems`, `CareerAssessments`, `CareerEvents`,
   `CareerNotificationOutbox`, `CareerApplications`, `CareerSearchSources`,
-  `CareerSearchRuns`, `CareerGapThemes`, `CareerGapThemeTexts`). Notes'
+  `CareerSearchRuns`, `CareerGapThemes`, `CareerGapThemeTexts`,
+  `CareerGapGroupingRuns`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`

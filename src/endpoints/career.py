@@ -2099,7 +2099,7 @@ async def email_action(action: str, career_user: ModuleUser = Depends(require_ca
     raise HTTPException(status_code=404)
 
 
-# --- fit gaps (E9a, docs/career/E9_RESUME_GAPS.md) --------------------------------
+# --- fit gaps (E9a/E9b, docs/career/E9_RESUME_GAPS.md) ---------------------------
 
 GAPS_URL = "/career/gaps"
 GAP_KEY = re.compile(r"^[0-9a-f]{64}$")
@@ -2114,12 +2114,30 @@ GAP_MESSAGES = {
         "Hidden. It comes back if a newer assessment still finds it.",
     ),
     "open": ("info", "Moved back to open."),
+    "merge": ("success", "Merged."),
+    "ungroup": ("info", "Taken out of the theme."),
+    "rename": ("success", "Renamed."),
+    "group_started": (
+        "info",
+        "Grouping started. Reload this page in a minute to see the themes.",
+    ),
+    "group_busy": ("warning", "A grouping run is already going."),
+    "group_nothing": ("info", "No loose gaps to group."),
 }
 GAP_STATUS_LABELS = {
     "have_it": "I have this",
     "real_gap": "Real gap",
     "not_relevant": "Not relevant",
     "open": "Reopen",
+}
+GAP_RUN_LABELS = {
+    "running": "running",
+    "succeeded": "done",
+    "refused": "refused by the AI budget or settings",
+    "invalid_output": "the model's answer didn't follow the rules, nothing changed",
+    "api_error": "the AI service failed",
+    "timeout": "timed out (may have been billed)",
+    "failed": "failed",
 }
 
 
@@ -2129,11 +2147,21 @@ async def gaps_page(
     msg: str | None = None,
     career_user: ModuleUser = Depends(require_career),
 ):
+    uid = career_user.user_id
+    report = await gap_service.gap_report(uid)
+    given = gap_service.grouping_input(report)
+    estimate = gap_service.estimate_micros(len(given.payload))
+    run = await gap_service.last_run(uid)
     return templates.TemplateResponse(
         request=request,
         name="career/gaps.html",
         context={
-            "report": await gap_service.gap_report(career_user.user_id),
+            "report": report,
+            "loose": len(given.gaps),
+            "estimate_usd": None if estimate is None else estimate / 1_000_000,
+            "ai_on": settings.career_ai_enabled,
+            "last_run": run,
+            "run_labels": GAP_RUN_LABELS,
             "status_labels": GAP_STATUS_LABELS,
             "message": GAP_MESSAGES.get(msg or ""),
             "csrf_token": issue_csrf_token(request),
@@ -2141,18 +2169,54 @@ async def gaps_page(
     )
 
 
-@router.post("/gaps/{key}/{status}", dependencies=CAREER_POST, responses=NOT_FOUND)
+@router.post("/gaps/group", dependencies=CAREER_POST)
+async def gaps_group(
+    background: BackgroundTasks,
+    career_user: ModuleUser = Depends(require_career),
+):
+    uid = career_user.user_id
+    if not gap_service.grouping_input(await gap_service.gap_report(uid)).gaps:
+        return _see_other(f"{GAPS_URL}?msg=group_nothing")
+    run_id = await gap_service.start_run(uid)
+    if run_id is None:
+        return _see_other(f"{GAPS_URL}?msg=group_busy")
+    background.add_task(gap_service.run_grouping, career_user, run_id)
+    return _see_other(f"{GAPS_URL}?msg=group_started")
+
+
+async def _gap_edit(uid: str, key: str, action: str, form) -> bool:
+    """merge / ungroup / rename; False when there is no such gap or theme."""
+    if action == "ungroup":
+        return await gap_service.ungroup(uid, key)
+    value = form.get("target" if action == "merge" else "label")
+    if not isinstance(value, str):
+        return False
+    if action == "merge":
+        return GAP_KEY.fullmatch(value) is not None and await gap_service.merge(
+            uid, key, value
+        )
+    return await gap_service.rename(uid, key, value)
+
+
+@router.post("/gaps/{key}/{action}", dependencies=CAREER_POST, responses=NOT_FOUND)
 async def gap_action(
     request: Request,
     key: str,
-    status: str,
+    action: str,
     career_user: ModuleUser = Depends(require_career),
 ):
-    if not GAP_KEY.fullmatch(key) or status not in gap_service.STATUSES:
+    uid = career_user.user_id
+    edits = ("merge", "ungroup", "rename")
+    if not GAP_KEY.fullmatch(key) or action not in (*gap_service.STATUSES, *edits):
         raise HTTPException(status_code=404)
-    note = (await request.form()).get("note")
-    if not await gap_service.set_status(
-        career_user.user_id, key, status, note if isinstance(note, str) else None
-    ):
+    form = await request.form()
+    if action in edits:
+        done = await _gap_edit(uid, key, action, form)
+    else:
+        note = form.get("note")
+        done = await gap_service.set_status(
+            uid, key, action, note if isinstance(note, str) else None
+        )
+    if not done:
         raise HTTPException(status_code=404)
-    return _see_other(f"{GAPS_URL}?msg={status}")
+    return _see_other(f"{GAPS_URL}?msg={action}")

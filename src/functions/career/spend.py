@@ -55,7 +55,9 @@ from ...settings import ModelPrice, settings
 from .. import openai_api
 from ..module_access import ModuleUser
 
-Operation = Literal["qualification", "extraction", "triage", "discovery"]
+Operation = Literal[
+    "qualification", "extraction", "triage", "discovery", "gap_grouping"
+]
 # Conservative for English: real tokenizers average nearer 4 characters.
 CHARS_PER_TOKEN = 3
 # "uncertain": the call timed out, so it may have been billed. It keeps
