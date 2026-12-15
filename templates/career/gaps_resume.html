@@ -1,0 +1,62 @@
+{% extends "base_app.html" %}
+{% block page_title %}Résumé worklist{% endblock %}
+{% block page_head_title %}Résumé worklist{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/gaps">Fit gaps</a> / Résumé worklist{% endblock %}
+{% block body %}
+{% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
+<p class="text-muted">Facts you added from gap review, checked against your default résumé: a fact counts as on it when every main word of its gap appears in the résumé's text. The check is simple, so mark any it misses. This is a to-do list for editing your résumé yourself; nothing here changes it.</p>
+{% if not worklist.resume_label %}
+<div class="alert alert-info" role="status">You have no default résumé yet. <a href="/career/resumes">Upload and approve one</a> to check your facts against it.</div>
+{% else %}
+<p class="small">Checked against: <strong>{{ worklist.resume_label }}</strong> (<a href="/career/resumes">résumés</a>). Uploading a new default résumé checks again.</p>
+{% set todo = worklist.todo_by_role() %}
+<div class="card mb-4">
+  <div class="card-header">Not on your résumé yet ({{ worklist.todo | length }})</div>
+  {% if todo %}
+  <ul class="list-group list-group-flush">
+    {% for role, facts in todo %}
+    <li class="list-group-item">
+      <div class="fw-semibold mb-1">{{ role }}</div>
+      <ul class="list-unstyled mb-0">
+        {% for f in facts %}
+        <li class="mb-2">
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+            <div class="text-break">
+              {{ f.statement }}
+              <div class="small text-muted">For: {{ f.theme_label }} · {{ f.job_count }} job{{ 's' if f.job_count != 1 }}{% if f.missing %} · not found: {{ f.missing | join(', ') }}{% elif not f.checkable %} · nothing to look for, check it yourself{% endif %}</div>
+            </div>
+            <form method="post" action="/career/gaps/resume/{{ f.fact_id }}/on">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-outline-secondary btn-sm">It's there, worded differently</button>
+            </form>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="card-body text-muted">{% if worklist.facts %}Everything is on your résumé.{% else %}No facts from gap review yet. Mark a gap <em>I have this</em> on <a href="/career/gaps">Fit gaps</a> and add it to your profile.{% endif %}</div>
+  {% endif %}
+</div>
+{% if worklist.done %}
+<div class="card mb-4">
+  <div class="card-header">On your résumé ({{ worklist.done | length }})</div>
+  <ul class="list-group list-group-flush">
+    {% for f in worklist.done %}
+    <li class="list-group-item d-flex flex-wrap justify-content-between align-items-start gap-2">
+      <div class="text-break">{{ f.statement }}<div class="small text-muted">{{ f.role }} · {{ 'you marked it' if f.overridden else 'found in the text' }}</div></div>
+      {% if f.overridden %}
+      <form method="post" action="/career/gaps/resume/{{ f.fact_id }}/off">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-link btn-sm p-0">Undo</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

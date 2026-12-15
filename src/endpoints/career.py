@@ -45,6 +45,7 @@ from ..functions.career import (
     email_service,
     export_service,
     gap_facts,
+    gap_resume,
     gap_service,
     inbound_email,
     metrics_service,
@@ -2101,7 +2102,7 @@ async def email_action(action: str, career_user: ModuleUser = Depends(require_ca
     raise HTTPException(status_code=404)
 
 
-# --- fit gaps (E9a-E9c, docs/career/E9_RESUME_GAPS.md) ---------------------------
+# --- fit gaps (E9a-E9d, docs/career/E9_RESUME_GAPS.md) ---------------------------
 
 GAPS_URL = "/career/gaps"
 GAP_KEY = re.compile(r"^[0-9a-f]{64}$")
@@ -2260,6 +2261,63 @@ async def gap_reassess(
         return _see_other(f"{GAPS_URL}?msg=reassess_none")
     background.add_task(work_queue.run_due_items, career_user)
     return _see_other(f"{GAPS_URL}?msg=reassess_{queued}")
+
+
+FACT_ID = re.compile(r"^f-[0-9a-f]{8}$")
+RESUME_CHECK_MESSAGES = {
+    "on": ("success", "Marked as on your résumé."),
+    "off": ("info", "Back on the worklist."),
+}
+
+
+@router.get("/gaps/resume", response_class=HTMLResponse)
+async def gaps_resume_page(
+    request: Request,
+    msg: str | None = None,
+    career_user: ModuleUser = Depends(require_career),
+):
+    """Facts from gap review that the default résumé doesn't show yet (E9d)."""
+    uid = career_user.user_id
+    report = await gap_service.gap_report(uid)
+    return templates.TemplateResponse(
+        request=request,
+        name="career/gaps_resume.html",
+        context={
+            "worklist": await gap_resume.worklist(uid, report),
+            "message": RESUME_CHECK_MESSAGES.get(msg or ""),
+            "csrf_token": issue_csrf_token(request),
+        },
+    )
+
+
+@router.post(
+    "/gaps/resume/{fact_id}/{action}", dependencies=CAREER_POST, responses=NOT_FOUND
+)
+async def gaps_resume_override(
+    fact_id: str,
+    action: str,
+    career_user: ModuleUser = Depends(require_career),
+):
+    """on: "it's there, worded differently"; off: undo that."""
+    if not FACT_ID.fullmatch(fact_id) or action not in ("on", "off"):
+        raise HTTPException(status_code=404)
+    if not await gap_resume.set_override(career_user.user_id, fact_id, action == "on"):
+        raise HTTPException(status_code=404)
+    return _see_other(f"{GAPS_URL}/resume?msg={action}")
+
+
+@router.get("/gaps/learning", response_class=HTMLResponse)
+async def gaps_learning_page(
+    request: Request,
+    career_user: ModuleUser = Depends(require_career),
+):
+    """Real gaps, most-asked-for first (E9d)."""
+    report = await gap_service.gap_report(career_user.user_id)
+    return templates.TemplateResponse(
+        request=request,
+        name="career/gaps_learning.html",
+        context={"gaps": report.with_status("real_gap")},
+    )
 
 
 @router.post("/gaps/group", dependencies=CAREER_POST)
