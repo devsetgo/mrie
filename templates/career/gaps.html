@@ -26,7 +26,41 @@
     </ul>
   </details>
   {% endif %}
+  {% if g.theme_id and g.texts | length > 1 %}
+  <ul class="small list-unstyled mt-2 mb-0">
+    {% for key, text in g.texts %}
+    <li class="d-flex flex-wrap align-items-center gap-2">
+      <span class="text-muted">{{ text }}</span>
+      <form method="post" action="/career/gaps/{{ key }}/ungroup">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-link btn-sm p-0">Take out</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   {% if g.key %}
+  <details class="mt-2">
+    <summary class="small">Rename or merge</summary>
+    <div class="d-flex flex-wrap gap-2 mt-2">
+      {% if g.theme_id %}
+      <form method="post" class="d-flex gap-1" action="/career/gaps/{{ g.key }}/rename">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="text" name="label" maxlength="120" required class="form-control form-control-sm" value="{{ g.label }}" aria-label="New name for {{ g.label }}">
+        <button type="submit" class="btn btn-outline-secondary btn-sm">Rename</button>
+      </form>
+      {% endif %}
+      <form method="post" class="d-flex gap-1" action="/career/gaps/{{ g.key }}/merge">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <select name="target" class="form-select form-select-sm" aria-label="Merge {{ g.label }} into">
+          {% for other in report.groups if other.key and other.key != g.key %}
+          <option value="{{ other.key }}">{{ other.label }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-outline-secondary btn-sm">Merge into</button>
+      </form>
+    </div>
+  </details>
   <form method="post" class="d-flex flex-wrap gap-1 mt-2 align-items-center" action="/career/gaps/{{ g.key }}/{{ g.status }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="text" name="note" maxlength="500" class="form-control form-control-sm w-auto flex-grow-1" placeholder="Note (optional)" value="{{ g.note or '' }}" aria-label="Note for {{ g.label }}">
@@ -40,6 +74,27 @@
 {% block body %}
 {% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
 <p class="text-muted">What your newest assessments found missing or weak, across {{ report.jobs_assessed }} assessed job{{ 's' if report.jobs_assessed != 1 }} (dismissed jobs left out). Assessments judge your career profile, not your résumé file, so a gap often means experience you have that isn't in your profile yet. Mark each one: <em>I have this</em>, <em>Real gap</em> (goes to your learning list), or <em>Not relevant</em>.</p>
+
+<div class="card mb-4">
+  <div class="card-header">Group similar gaps</div>
+  <div class="card-body">
+    <p class="small text-muted">The same need is often worded differently in each posting. Grouping sends only the gap texts and your theme names to the AI (no profile, résumé, job or employer) and puts gaps that ask for the same thing into one theme. You can rename, merge or take gaps out afterwards.</p>
+    {% if not loose %}
+    <p class="mb-0 text-muted">No loose gaps to group.</p>
+    {% elif not ai_on %}
+    <p class="mb-0 text-muted">AI is switched off for the career module.</p>
+    {% elif estimate_usd is none %}
+    <p class="mb-0 text-muted">Grouping isn't set up: it needs CAREER_GAP_MODEL and a price for that model.</p>
+    {% else %}
+    <form method="post" action="/career/gaps/group">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-primary btn-sm">Group {{ loose }} loose gap{{ 's' if loose != 1 }}</button>
+      <span class="small text-muted ms-2">at most ${{ '%.4f' % estimate_usd }}</span>
+    </form>
+    {% endif %}
+    {% if last_run %}<p class="small text-muted mt-2 mb-0">Last run {{ last_run.started_at.strftime('%Y-%m-%d %H:%M') }} UTC: {{ run_labels.get(last_run.outcome, last_run.outcome) }}{% if last_run.outcome == 'succeeded' and last_run.item_count %} ({{ last_run.item_count }} gaps, {{ last_run.theme_count }} theme{{ 's' if last_run.theme_count != 1 }} changed){% endif %}.</p>{% endif %}
+  </div>
+</div>
 
 {% set open_gaps = report.with_status('open') %}
 <div class="card mb-4">
