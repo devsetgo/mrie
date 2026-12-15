@@ -10,7 +10,7 @@
 <div class="alert alert-secondary">Search is paused for your account. Adding jobs by hand still works.</div>
 {% endif %}
 <p class="text-muted">Employers' public job boards, checked on a schedule, and web searches you write. Only jobs whose title or description matches your search policy's role titles or responsibilities are added and assessed, up to 25 new ones a run. The first run of a board is a baseline: its jobs are assessed but don't raise alerts.</p>
-{% if new_leads %}<div class="alert alert-info"><a href="/career/leads">{{ new_leads }} lead{{ '' if new_leads == 1 else 's' }} to review</a>: pages a web search found that couldn't be confirmed as job postings.</div>{% endif %}
+{% if new_leads %}<div class="alert alert-info"><a href="/career/leads">{{ new_leads }} lead{{ '' if new_leads == 1 else 's' }} to review</a>: pages from a web search or a forwarded email that couldn't be confirmed as job postings.</div>{% endif %}
 
 <div class="card mb-4">
   {% if sources %}
