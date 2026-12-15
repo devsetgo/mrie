@@ -5,8 +5,11 @@ on:
     # branches to consider in the event; optional, defaults to all
     branches:
       - main
-  # pull_request_target supports autolabeler for PRs from forks
-  pull_request_target:
+  # pull_request, not pull_request_target: GitHub now blocks
+  # pull_request_target on public repos by default (every run was a
+  # startup_failure). PRs here come from branches in this repo, where
+  # pull_request's token can still label; fork PRs just go unlabelled.
+  pull_request:
     types: [opened, reopened, synchronize]
 
 permissions:
