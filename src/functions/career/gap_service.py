@@ -229,8 +229,9 @@ async def _themes(user_id: str) -> tuple[dict[str, str], dict[str, CareerGapThem
     async with async_db.get_db_session() as session:
         texts = (
             await session.execute(
-                Select(CareerGapThemeTexts.text_hash, CareerGapThemeTexts.theme_id)
-                .where(CareerGapThemeTexts.user_id == user_id)
+                Select(
+                    CareerGapThemeTexts.text_hash, CareerGapThemeTexts.theme_id
+                ).where(CareerGapThemeTexts.user_id == user_id)
             )
         ).all()
         themes = (
@@ -306,9 +307,7 @@ async def gap_report(user_id: str) -> GapReport:
         if theme_id in themes:
             _apply_theme(group, themes[theme_id])
 
-    ordered = sorted(
-        groups.values(), key=lambda g: (-g.job_count, g.label.casefold())
-    )
+    ordered = sorted(groups.values(), key=lambda g: (-g.job_count, g.label.casefold()))
     return GapReport(jobs_assessed=len(rows), groups=ordered)
 
 

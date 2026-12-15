@@ -161,7 +161,9 @@ def test_extract_picks_unmet_requirements_barriers_and_weak_dimensions():
             ],
         }
     )
-    gaps = [(kind, text, detail) for kind, text, detail, _ in gap_service.extract(output)]
+    gaps = [
+        (kind, text, detail) for kind, text, detail, _ in gap_service.extract(output)
+    ]
     assert ("requirement", "Not met one", "not met") in gaps
     assert ("requirement", "Partly one", "partly met") in gaps
     assert ("requirement", "Unknown one", "no evidence") in gaps
@@ -171,7 +173,11 @@ def test_extract_picks_unmet_requirements_barriers_and_weak_dimensions():
     # ratings [4, 1, 0, None, 3, 2]: 1, 0 and None are gaps; 4, 3, 2 aren't.
     dims = [g for g in gaps if g[0] == "dimension"]
     assert len(dims) == 3
-    assert ("dimension", "Weak fit: Technology and architecture", "rated 1 of 4") in dims
+    assert (
+        "dimension",
+        "Weak fit: Technology and architecture",
+        "rated 1 of 4",
+    ) in dims
     assert (
         "dimension",
         "Not enough evidence: Business and operations",
@@ -214,7 +220,10 @@ def test_weak_dimensions_and_barriers_are_listed(career, gap_rater):
     _job(career, "T-Dim")
     html = _page(career)
     assert "<strong>Weak fit: Industry and regulatory experience</strong>" in html
-    assert "<strong>Not enough evidence: Financial and commercial management</strong>" in html
+    assert (
+        "<strong>Not enough evidence: Financial and commercial management</strong>"
+        in html
+    )
     assert "<strong>Relocation needed</strong>" in html
 
 
