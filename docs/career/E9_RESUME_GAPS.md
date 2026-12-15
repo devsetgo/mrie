@@ -31,9 +31,11 @@ a résumé worklist. Gaps the owner really has go on a learning list.
 
 ## Gap items (deterministic, no AI)
 
-They come from the **latest successful assessment** of each opportunity
-that isn't closed or dismissed (one user's rows only). Each item keeps the
-assessment it came from, so a re-assessment replaces its items:
+They come from the **newest assessment** of each opportunity that isn't
+dismissed (one user's rows only). A job that may have closed stays in: it
+still shows what employers ask for. Items are **not stored**. They are read
+from the encrypted assessment results on each page load, so a re-assessment
+or a dismissal changes the report with no copy to keep in step:
 
 | Source in `QualificationOutput` | Becomes a gap item when |
 |---|---|
@@ -42,10 +44,9 @@ assessment it came from, so a re-assessment replaces its items:
 | `barriers[]` | always (severity kept) |
 | `dimensions[]` | `match` is 0 or 1, or `None` (not enough evidence) |
 
-An item stores its kind, the requirement/claim text, the match/severity,
-and the `job_evidence_ids`. It never stores profile text. The job paragraphs
-are shown from the stored snapshot. Work authorization is excluded: it isn't
-a résumé gap.
+An item carries its kind, the requirement/claim text, the match/severity,
+and the cited job paragraphs (from the assessed snapshot). Work
+authorization is left out: it isn't a résumé gap.
 
 ## Themes (AI grouping)
 
@@ -105,21 +106,20 @@ them, with the note and a link to the jobs.
 
 ## Data
 
-New tables, all with `user_id`; every query filters on it, with no admin
-bypass. Each goes into `export_service.EXPORTED_TABLES`:
+Built in E9a: only the user's decisions are stored. Both tables have
+`user_id`; every query filters on it, with no admin bypass. Both are in
+`export_service.EXPORTED_TABLES`:
 
-- `CareerGapItems`: `assessment_id`, `opportunity_id`, `kind`, `text`,
-  `match`, `severity`, `job_evidence_ids` (JSON), `theme_id` (nullable),
-  `created_at`.
-- `CareerGapThemes`: `label`, `status`, `note`, `reopened`, `created_at`,
-  `updated_at`, `decided_at`.
-- `CareerGapGroupingRuns`: `prompt_hash`, `model`, `item_count`,
-  `ledger_id`, `created_at`, `outcome`.
-- `CareerGapResumeChecks`: `fact_id`, `theme_id`, `resume_id`, `on_resume`,
-  `overridden`, `checked_at`.
+- `CareerGapThemes`: `encrypted_label`, `status`, `encrypted_note`,
+  `decided_at`. The label is encrypted because barrier text can echo the
+  candidate.
+- `CareerGapThemeTexts`: `text_hash` (sha256 of user id + normalized text,
+  unique per user) -> `theme_id`. E9a maps one text to one theme; E9b maps
+  several texts to one theme.
 
-Item text comes from job postings, not private data, so it is stored plain
-like job snapshots. Notes and fact text follow the profile's rules.
+Later slices add `CareerGapGroupingRuns` (E9b: `prompt_hash`, `model`,
+`item_count`, `ledger_id`, `outcome`) and `CareerGapResumeChecks` (E9d:
+`fact_id`, `theme_id`, `resume_id`, `on_resume`, `overridden`).
 
 ## Slices
 
