@@ -89,6 +89,7 @@ class GapItem:
     company: str | None
     evidence: tuple[str, ...]
     assessed_at: datetime
+    profile_version_id: str | None = None
 
 
 @dataclass
@@ -205,6 +206,7 @@ async def _latest_rows(user_id: str) -> list:
         Select(
             CareerAssessments.encrypted_result,
             CareerAssessments.date_created,
+            CareerAssessments.profile_version_id,
             CareerOpportunities.pkid,
             CareerOpportunities.title,
             CareerOpportunities.company_confidential,
@@ -286,6 +288,7 @@ def _items(user_id: str, rows: list) -> dict[str, list[GapItem]]:
                     company=company,
                     evidence=_evidence(row.paragraphs_json, ids),
                     assessed_at=row.date_created,
+                    profile_version_id=row.profile_version_id,
                 )
             )
     return by_hash
