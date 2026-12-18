@@ -17,8 +17,6 @@ from tests.test_career_resumes import _act as _resume_act
 from tests.test_career_resumes import _add_txt
 from tests.test_career_review import _job
 
-pytest_plugins = ["tests.test_career_gaps"]  # its career/gap_rater fixtures
-
 WORKLIST = f"{GAPS}/resume"
 LEARNING = f"{GAPS}/learning"
 STATEMENT = "Ran three production EKS clusters for a fictional insurer"

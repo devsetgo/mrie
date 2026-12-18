@@ -186,3 +186,9 @@ def attach_csrf_header(client, page: str = "/users/login") -> str:
     assert match, "no csrf-token meta tag on " + page
     client.headers["X-CSRF-Token"] = match.group(1)
     return match.group(1)
+
+
+# Shared fit-gap fixtures (career, gap_rater). pytest loads these after this
+# module has run, so the environment isolation above is already in place;
+# pytest_plugins belongs only in the root conftest.
+pytest_plugins = ["tests.career_gap_fixtures"]
