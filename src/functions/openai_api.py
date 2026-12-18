@@ -79,6 +79,12 @@ TASKS: dict[str, AiTask] = {
             falls_back=False,
             timeout_setting="career_model_timeout_seconds",
         ),
+        AiTask(
+            "career_gap_grouping",
+            "career_gap_model",
+            falls_back=False,
+            timeout_setting="career_model_timeout_seconds",
+        ),
     )
 }
 

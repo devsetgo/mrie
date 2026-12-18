@@ -37,6 +37,10 @@ from ...db_tables import (
     CareerCompanies,
     CareerEmailSettings,
     CareerEvents,
+    CareerGapGroupingRuns,
+    CareerGapResumeOverrides,
+    CareerGapThemes,
+    CareerGapThemeTexts,
     CareerInboundMessages,
     CareerJobSnapshots,
     CareerLeads,
@@ -76,6 +80,10 @@ EXPORTED_TABLES = {
     "search_runs": CareerSearchRuns,
     "leads": CareerLeads,
     "inbound_messages": CareerInboundMessages,
+    "gap_themes": CareerGapThemes,
+    "gap_theme_texts": CareerGapThemeTexts,
+    "gap_grouping_runs": CareerGapGroupingRuns,
+    "gap_resume_overrides": CareerGapResumeOverrides,
 }
 NOT_EXPORTED = {
     CareerWorkItems,

@@ -221,6 +221,7 @@ class Settings(BaseSettings):
     career_extraction_model: Optional[str] = None
     career_triage_model: Optional[str] = None
     career_discovery_model: Optional[str] = None
+    career_gap_model: Optional[str] = None  # E9b fit-gap grouping
     # Site-wide caps on career AI spend (USD), the admin included.
     career_monthly_ai_budget_usd: float = Field(30.0, ge=0)
     career_daily_ai_budget_usd: float = Field(3.0, ge=0)
@@ -272,6 +273,7 @@ class Settings(BaseSettings):
         "career_extraction_model",
         "career_triage_model",
         "career_discovery_model",
+        "career_gap_model",
         "career_smtp_host",
         "career_smtp_username",
         "career_mail_from",

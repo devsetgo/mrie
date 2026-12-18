@@ -434,6 +434,14 @@ def test_token_from_recipient(monkeypatch):
     )
 
 
+def test_token_from_recipient_any_domain(monkeypatch):
+    monkeypatch.setattr(settings, "career_inbound_domain", DOMAIN)
+    other = f"jobs-{TOKEN}@other.example.com"
+    assert inbound_email.token_from_recipient(other) is None
+    assert inbound_email.token_from_recipient(other, any_domain=True) == TOKEN
+    assert inbound_email.token_from_recipient("x@y.z", any_domain=True) is None
+
+
 @pytest.mark.parametrize(
     "recipient",
     [
@@ -742,6 +750,61 @@ def test_no_job_links_is_refused_and_shown(mail_ready):
     row = _source_row(client, source.pkid)
     assert row.last_error_code == "inbound_no_job_links"
     assert "It had no job links" in client.get(SOURCES).text
+
+
+def _refusal_shown(client, source, code, text):
+    assert _messages(client) == []
+    assert _source_row(client, source.pkid).last_error_code == code
+    page = client.get(SOURCES).text.replace("&#39;", "'")
+    assert text in page
+
+
+def test_bad_signature_is_shown_on_its_source(mail_ready):
+    # A signing key that doesn't match Mailgun's refuses every forward; the
+    # user should see that, not only the server log.
+    client, source = mail_ready
+    assert _post(client, _form(source), key="wrong-key").status_code == 406
+    _refusal_shown(
+        client, source, "inbound_bad_signature", "Mailgun's signature didn't match"
+    )
+
+
+def test_stale_timestamp_is_shown_on_its_source(mail_ready):
+    client, source = mail_ready
+    old = str(int(time.time()) - 20 * 60)
+    assert _post(client, _form(source), ts=old).status_code == 406
+    _refusal_shown(client, source, "inbound_stale", "check the server's clock")
+
+
+def test_wrong_domain_is_refused_but_shown_on_its_source(mail_ready):
+    # The 2026-11 production case: mail sent to the tracking subdomain.
+    client, source = mail_ready
+    form = _form(source, recipient=f"jobs-{source.board_key}@other.example.com")
+    assert _post(client, form).status_code == 406
+    _refusal_shown(client, source, "inbound_unknown_recipient", "a different domain")
+
+
+def test_a_disabled_source_shows_the_refusal(mail_ready):
+    client, source = mail_ready
+    assert _act(client, source.pkid, "disable").status_code == 303
+    assert _post(client, _form(source)).status_code == 406
+    assert (
+        _source_row(client, source.pkid).last_error_code == "inbound_unknown_recipient"
+    )
+
+
+def test_an_unknown_token_marks_no_source(mail_ready):
+    client, source = mail_ready
+    form = _form(source, recipient=f"jobs-{'z' * 20}@{DOMAIN}")
+    assert _post(client, form).status_code == 406
+    assert _source_row(client, source.pkid).last_error_code is None
+
+
+def test_not_configured_marks_no_source(mail_ready, monkeypatch):
+    client, source = mail_ready
+    monkeypatch.setattr(settings, "mailgun_webhook_signing_key", None)
+    assert _post(client, _form(source)).status_code == 406
+    assert _source_row(client, source.pkid).last_error_code is None
 
 
 def test_an_accepted_message_clears_the_refusal(mail_ready):

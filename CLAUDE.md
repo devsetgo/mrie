@@ -233,6 +233,24 @@ kind.
   the Mailgun signature, the private recipient and the confirmed-sender
   checks, keep only job links (never the body), and answer bare status
   codes (406 to refuse), never a redirect.
+  Fit gaps (`functions/career/gap_service.py`, E9 in
+  `docs/career/E9_RESUME_GAPS.md`) are read from each job's newest
+  assessment on every page load and never copied out of the encrypted
+  results; only the user's triage is stored (`CareerGapThemes`, keyed by a
+  per-user hash of the normalized gap text). AI grouping into themes
+  (`CAREER_GAP_MODEL`, spend operation `gap_grouping`, prompt in
+  `prompts/gap_grouping_v1.txt`) sends only the loose gap texts and theme
+  labels, never profile, résumé, job or employer; an answer that breaks a
+  rule is rejected, not repaired. "I have this" (E9c,
+  `functions/career/gap_facts.py`) adds one owner-confirmed fact to the
+  profile draft under an employment record, tagged `source_ref="gap:<theme
+  id>"` (the only link back to the theme), refuses while the profile wizard
+  is open, and re-assesses only the theme's jobs the owner ticks. The
+  résumé worklist (E9d, `functions/career/gap_resume.py`) checks those facts
+  against the default résumé's text on every page load (no AI, nothing
+  cached); only the owner's "worded differently" override is stored
+  (`CareerGapResumeOverrides`, per résumé, so a new default is checked
+  afresh). `/career/gaps/learning` lists `real_gap` themes by job count.
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 
@@ -263,7 +281,8 @@ in `OPENAI_MODEL_PRICES` (old name `CAREER_MODEL_PRICES` still read).
   `CareerOpportunitySources`, `CareerJobSnapshots`, `CareerAccounts`,
   `CareerUsageLedger`, `CareerWorkItems`, `CareerAssessments`, `CareerEvents`,
   `CareerNotificationOutbox`, `CareerApplications`, `CareerSearchSources`,
-  `CareerSearchRuns`). Notes'
+  `CareerSearchRuns`, `CareerGapThemes`, `CareerGapThemeTexts`,
+  `CareerGapGroupingRuns`, `CareerGapResumeOverrides`). Notes'
   `_note`/`_summary` columns are Fernet-encrypted at rest
   (`src/functions/encrypt.py`, key derived from `PHRASE`/`SALT`).
 - `src/db_init.py` builds the async engine from `settings.db_driver`

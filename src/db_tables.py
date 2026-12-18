@@ -1020,3 +1020,87 @@ class CareerSearchRuns(schema_base, async_db.Base):
     counts_json = Column(JSON, nullable=False, default=dict)
     error_code = Column(String(50), nullable=True)
     complete_snapshot = Column(Boolean, nullable=False, default=False)
+
+
+class CareerGapThemes(schema_base, async_db.Base):
+    """
+    A fit gap the user has triaged (E9, docs/career/E9_RESUME_GAPS.md). Gap
+    items themselves aren't stored: they are read from the latest
+    assessments each time. Only the user's decision is kept: have_it,
+    real_gap, not_relevant (or back to open).
+    """
+
+    __tablename__ = "career_gap_themes"
+    __table_args__ = {"comment": "Career fit gaps the user has triaged"}
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    # The label can echo the candidate (barrier text), so it's encrypted.
+    encrypted_label = Column(LargeBinary, nullable=False)
+    status = Column(String(20), nullable=False, default="open")
+    encrypted_note = Column(LargeBinary, nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    key_version = Column(Integer, nullable=False, default=1)
+
+
+class CareerGapThemeTexts(schema_base, async_db.Base):
+    """
+    Which gap texts belong to which theme. E9a maps each distinct normalized
+    text to its own theme; E9b's grouping maps several texts to one.
+    """
+
+    __tablename__ = "career_gap_theme_texts"
+    __table_args__ = (
+        UniqueConstraint("user_id", "text_hash", name="uq_career_gap_text"),
+        {"comment": "Gap texts mapped to their triaged theme"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    text_hash = Column(String(64), nullable=False)  # gap_service.text_hash()
+    theme_id = Column(
+        String, ForeignKey("career_gap_themes.pkid"), nullable=False, index=True
+    )
+
+
+class CareerGapGroupingRuns(schema_base, async_db.Base):
+    """
+    One AI grouping of fit gaps into themes (E9b). Holds no gap text: only
+    when, which model and prompt, counts and how it ended.
+    """
+
+    __tablename__ = "career_gap_grouping_runs"
+    __table_args__ = {"comment": "History of AI fit-gap grouping runs"}
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    started_at = Column(DateTime, nullable=False, index=True)
+    ended_at = Column(DateTime, nullable=True)
+    # running, succeeded, refused, invalid_output, api_error, timeout
+    outcome = Column(String(20), nullable=False, default="running")
+    error_code = Column(String(50), nullable=True)
+    model = Column(String(100), nullable=True)
+    prompt_hash = Column(String(64), nullable=False)
+    item_count = Column(Integer, nullable=False, default=0)
+    theme_count = Column(Integer, nullable=False, default=0)
+    ledger_id = Column(String, nullable=True)  # CareerUsageLedger.pkid
+
+
+class CareerGapResumeOverrides(schema_base, async_db.Base):
+    """
+    "It's on my résumé, worded differently" for one gap-review fact (E9d).
+    The automatic check is computed on each page load from the default
+    résumé's text, so only this decision is stored. It holds for that one
+    résumé: a new default résumé is checked again from scratch.
+    """
+
+    __tablename__ = "career_gap_resume_overrides"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "fact_id", "resume_id", name="uq_career_gap_resume_override"
+        ),
+        {"comment": "Gap-review facts the user says a résumé already covers"},
+    )
+
+    user_id = Column(String, ForeignKey(USERS_PKID_FK), nullable=False, index=True)
+    fact_id = Column(String(20), nullable=False)  # profile fact id, f-xxxxxxxx
+    resume_id = Column(
+        String, ForeignKey("career_resumes.pkid"), nullable=False, index=True
+    )

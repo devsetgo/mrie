@@ -1,0 +1,28 @@
+{% extends "base_app.html" %}
+{% block page_title %}Learning list{% endblock %}
+{% block page_head_title %}Learning list{% endblock %}
+{% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/gaps">Fit gaps</a> / Learning list{% endblock %}
+{% block body %}
+<p class="text-muted">Gaps you marked <em>Real gap</em>, the ones most jobs ask for first. Dismissed jobs aren't counted.</p>
+<div class="card mb-4">
+  <div class="card-header">Real gaps ({{ gaps | length }})</div>
+  {% if gaps %}
+  <ul class="list-group list-group-flush">
+    {% for g in gaps %}
+    <li class="list-group-item">
+      <strong>{{ g.label }}</strong>
+      <span class="badge bg-secondary ms-1">{{ g.job_count }} job{{ 's' if g.job_count != 1 }}</span>
+      {% if g.note %}<div class="small text-muted">Note: {{ g.note }}</div>{% endif %}
+      {% if g.jobs %}
+      <ul class="small mb-0 mt-1">
+        {% for i in g.jobs %}<li><a href="/career/opportunities/{{ i.opportunity_id }}">{{ i.job_title }}</a>{% if i.company %} · {{ i.company }}{% endif %}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="card-body text-muted">Nothing yet. Mark a gap <em>Real gap</em> on <a href="/career/gaps">Fit gaps</a> to add it here.</div>
+  {% endif %}
+</div>
+{% endblock %}
