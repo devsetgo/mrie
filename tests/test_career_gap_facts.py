@@ -22,8 +22,6 @@ from tests.test_career_qualification import (
 )
 from tests.test_career_review import _job
 
-pytest_plugins = ["tests.test_career_gaps"]  # its career/gap_rater fixtures
-
 STATEMENT = "Ran three production EKS clusters for a fictional insurer"
 
 

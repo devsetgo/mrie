@@ -23,8 +23,6 @@ from tests.test_career_gaps import GAPS, _act, _key, _page, _section
 from tests.test_career_qualification import JSON, _admin_id, _csrf, _rows
 from tests.test_career_review import _job
 
-pytest_plugins = ["tests.test_career_gaps"]  # its career/gap_rater fixtures
-
 KUBE = "Kubernetes in production"
 EKS = "Experience running EKS clusters"
 RUST = "Rust systems programming"

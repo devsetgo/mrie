@@ -23,8 +23,6 @@ from tests.test_career_resumes import _act as _resume_act
 from tests.test_career_resumes import _add_txt
 from tests.test_career_review import _job
 
-pytest_plugins = ["tests.test_career_gaps"]  # its career/gap_rater fixtures
-
 LABEL = "Kubernetes in production"
 ANSWER = "I ran two fictional EKS clusters at a synthetic insurer for a year."
 RESUME = "Synthetic engineering lead. Built fictional web platforms on AWS."
@@ -183,7 +181,8 @@ def test_input_holds_the_gap_answer_roles_and_resume_but_no_job_or_employer():
     assert data["roles"][1] == {"id": "r1", "label": ROLES[1]}
     assert data["resume"] == RESUME
     text = json.dumps(data)
-    assert "Zebra" not in text and "Synthetic Platform Lead" not in text
+    assert "Zebra" not in text
+    assert "Synthetic Platform Lead" not in text
 
 
 def test_answer_keeps_paragraphs_and_is_capped():
@@ -239,7 +238,8 @@ def test_partial_takes_facts_and_stays_on_the_learning_list(career, coach, gap):
     partly = _section(html, "Partly there")
     assert LABEL in partly
     assert "Ran two EKS clusters for a fictional insurer</textarea>" in partly
-    assert 'value="2"' in partly and 'value="clusters"' in partly
+    assert 'value="2"' in partly
+    assert 'value="clusters"' in partly
     assert "Mark as Partly" not in partly
     assert LABEL in career.get(f"{GAPS}/learning").text
     response = _fact(career, gap, statement="Ran two EKS clusters, fictional")
@@ -261,7 +261,8 @@ def test_a_rejected_review_keeps_the_answer(career, coach, gap):
     coach.answer = json.dumps(review(verdict="maybe"))
     assert _msg(_answer(career, gap)) == "answer_invalid"
     (theme,) = _rows(career, CareerGapThemes)
-    assert theme.encrypted_answer and theme.encrypted_analysis is None
+    assert theme.encrypted_answer
+    assert theme.encrypted_analysis is None
     assert _ledger(career)[0].status == "settled"  # billed all the same
 
 
@@ -306,7 +307,8 @@ def test_merge_carries_the_answer_to_a_theme_without_one(career, coach, gap_rate
     )
     assert response.status_code == 303
     (theme,) = _rows(career, CareerGapThemes)
-    assert theme.encrypted_answer and theme.encrypted_analysis
+    assert theme.encrypted_answer
+    assert theme.encrypted_analysis
 
 
 def test_another_user_cannot_answer_my_gap(career, coach, gap):
