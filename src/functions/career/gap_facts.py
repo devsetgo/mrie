@@ -2,7 +2,7 @@
 """
 "I have this" on a fit gap (E9c, docs/career/E9_RESUME_GAPS.md).
 
-The owner writes one fact for a theme marked have_it. It goes into the
+The owner writes one fact for a theme marked have_it or partial. It goes into the
 profile draft under one of their employment records, with
 verification="owner_confirmed" and source_ref="gap:<theme id>", and is
 approved like any other profile edit. Facts live only in the profile; the
@@ -27,7 +27,7 @@ from ...db_tables import CareerUsageLedger
 from ...settings import settings
 from .. import openai_api
 from . import work_queue
-from .gap_service import GapGroup, GapReport
+from .gap_service import HAS_EXPERIENCE, GapGroup, GapReport
 from .profile_domain import (
     CareerFact,
     CareerProfileV1,
@@ -48,7 +48,7 @@ def source_ref(theme_id: str) -> str:
 
 class AddOutcome(StrEnum):
     ADDED = "fact_added"
-    NOT_FOUND = "not_found"  # no such theme, or it isn't marked have_it
+    NOT_FOUND = "not_found"  # no such theme, or not marked have_it/partial
     NO_PROFILE = "fact_no_profile"
     WIZARD_OPEN = "fact_wizard_open"
     BAD_ROLE = "fact_bad_role"
@@ -107,7 +107,7 @@ def _facts_for(profile: CareerProfileV1 | None, ref: str) -> list[tuple[str, Gap
 
 
 def _theme_id(group: GapGroup) -> str | None:
-    return group.theme_id if group.status == "have_it" else None
+    return group.theme_id if group.status in HAS_EXPERIENCE else None
 
 
 async def add_fact(
@@ -164,12 +164,12 @@ async def add_fact(
 
 
 async def have_it_views(user_id: str, report: GapReport) -> dict[str, HaveItView]:
-    """By group key, for each theme marked have_it."""
+    """By group key, for each theme marked have_it or partial."""
     state = await profile_store.get_state(user_id)
     active = await profile_store.active_version(user_id)
     active_id = active[0] if active else None
     views: dict[str, HaveItView] = {}
-    for group in report.with_status("have_it"):
+    for group in report.with_status(*HAS_EXPERIENCE):
         if not group.theme_id:
             continue
         ref = source_ref(group.theme_id)
@@ -235,7 +235,7 @@ async def reassess(
 ) -> int | None:
     """
     Queues the chosen jobs (only ones this theme came from). Returns how
-    many were queued, or None when there is no such have_it theme.
+    many were queued, or None when there is no such have_it/partial theme.
     """
     group = next((g for g in report.groups if g.key == key), None)
     if group is None or _theme_id(group) is None:

@@ -3,7 +3,7 @@
 {% block page_head_title %}Learning list{% endblock %}
 {% block page_breadcrumb %} <a href="/career">Career</a> / <a href="/career/gaps">Fit gaps</a> / Learning list{% endblock %}
 {% block body %}
-<p class="text-muted">Gaps you marked <em>Real gap</em>, the ones most jobs ask for first. Dismissed jobs aren't counted.</p>
+<p class="text-muted">Gaps you marked <em>Real gap</em> or <em>Partly</em>, the ones most jobs ask for first. Dismissed jobs aren't counted.</p>
 <div class="card mb-4">
   <div class="card-header">Real gaps ({{ gaps | length }})</div>
   {% if gaps %}
@@ -12,6 +12,8 @@
     <li class="list-group-item">
       <strong>{{ g.label }}</strong>
       <span class="badge bg-secondary ms-1">{{ g.job_count }} job{{ 's' if g.job_count != 1 }}</span>
+      {% if g.status == 'partial' %}<span class="badge bg-warning text-dark ms-1">partly there</span>{% endif %}
+      {% if g.analysis and g.analysis.missing %}<div class="small">Still missing: {{ g.analysis.missing | join('; ') }}</div>{% endif %}
       {% if g.note %}<div class="small text-muted">Note: {{ g.note }}</div>{% endif %}
       {% if g.jobs %}
       <ul class="small mb-0 mt-1">

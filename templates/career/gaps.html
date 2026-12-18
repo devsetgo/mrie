@@ -3,7 +3,7 @@
 {% block page_head_title %}Fit gaps{% endblock %}
 {% block page_breadcrumb %} <a href="/career">Career</a> / Fit gaps{% endblock %}
 {% macro gap_card(g, actions) %}
-<li class="list-group-item">
+<li class="list-group-item" id="gap-{{ g.key[:16] }}">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
     <div class="text-break">
       <strong>{{ g.label }}</strong>
@@ -68,9 +68,112 @@
     <button type="submit" class="btn btn-sm {{ 'btn-primary' if s == 'have_it' else 'btn-outline-secondary' }}" formaction="/career/gaps/{{ g.key }}/{{ s }}">{{ status_labels[s] }}</button>
     {% endfor %}
   </form>
+  {{ answer_panel(g) }}
   {% endif %}
-  {% if g.status == 'have_it' and have_it.get(g.key) %}{{ have_it_panel(g, have_it[g.key]) }}{% endif %}
+  {% if g.status in ('have_it', 'partial') and have_it.get(g.key) %}{{ have_it_panel(g, have_it[g.key]) }}{% endif %}
 </li>
+{% endmacro %}
+{% macro answer_panel(g) %}
+{% set a = g.analysis %}
+<details class="mt-2"{% if g.answer %} open{% endif %}>
+  <summary class="small">{% if a %}Your answer and its review{% else %}Not a simple yes or no? Explain your experience{% endif %}</summary>
+  <form method="post" class="mt-2" action="/career/gaps/{{ g.key }}/answer">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="form-label small mb-0" for="answer-{{ g.key[:16] }}">In your own words: what you have done that relates to this, where, how big, and what came of it</label>
+    <textarea name="answer" id="answer-{{ g.key[:16] }}" rows="5" maxlength="{{ answer_max }}" required class="form-control form-control-sm">{{ g.answer or g.note or '' }}</textarea>
+    <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+      {% if ai_on and coach_usd is not none %}
+      <button type="submit" name="do" value="analyze" class="btn btn-primary btn-sm">{{ 'Review again' if a else 'Review my answer' }}</button>
+      {% endif %}
+      <button type="submit" name="do" value="save" class="btn btn-outline-secondary btn-sm">Save only</button>
+      <span class="small text-muted">
+        {% if not ai_on %}AI is switched off for the career module.
+        {% elif coach_usd is none %}Reviews need CAREER_GAP_COACH_MODEL and a price for that model.
+        {% else %}At most ${{ '%.4f' % coach_usd }}. The AI sees this answer, what the postings ask for, your role titles and {% if resume_label %}your default résumé ({{ resume_label }}){% else %}no résumé (none is set as default){% endif %}.{% endif %}
+      </span>
+    </div>
+  </form>
+  {% if a %}{{ analysis_view(g, a) }}{% endif %}
+</details>
+{% endmacro %}
+{% macro analysis_view(g, a) %}
+{% set suggested = verdict_status[a.verdict] %}
+<div class="border-start border-3 ps-3 mt-3 small">
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <strong>Review:</strong>
+    <span class="badge {{ {'covers': 'bg-success', 'partly': 'bg-warning text-dark', 'not_covered': 'bg-secondary'}[a.verdict] }}">{{ {'covers': 'Covers it', 'partly': 'Partly covers it', 'not_covered': "Doesn't cover it yet"}[a.verdict] }}</span>
+    {% if suggested != g.status %}
+    <form method="post" action="/career/gaps/{{ g.key }}/{{ suggested }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="note" value="{{ g.note or '' }}">
+      <button type="submit" class="btn btn-outline-primary btn-sm">Mark as {{ status_labels[suggested] }}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if a.answer_hash != answer_hash(g.answer or '') %}<p class="text-warning mb-1 mt-1">Your answer has changed since this review.</p>{% endif %}
+  <p class="mt-2 mb-2">{{ a.summary }}</p>
+  {% if a.missing %}
+  <strong>Still missing</strong>
+  <ul class="mb-2">{% for m in a.missing %}<li>{{ m }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if a.questions %}
+  <strong>Answer these to make it stronger</strong>
+  <ul class="mb-2">{% for q in a.questions %}<li>{{ q }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if a.resume_edits %}
+  <strong>Résumé changes</strong>
+  <ul class="mb-2">
+    {% for e in a.resume_edits %}
+    <li>
+      {% if e.current %}<div class="text-muted">Replace: “{{ e.current }}”</div><div>With: “{{ e.suggested }}”</div>
+      {% else %}<div>Add: “{{ e.suggested }}”</div>{% endif %}
+      {% if e.role %}<div class="text-muted">Under {{ e.role }}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if a.facts %}
+  <strong>Facts for your profile</strong>
+  {% if g.status not in ('have_it', 'partial') %}
+  <ul class="mb-2">{% for f in a.facts %}<li>{{ f.statement }}{% if f.role %} <span class="text-muted">· {{ f.role }}</span>{% endif %}</li>{% endfor %}</ul>
+  <p class="text-muted">Mark this gap <em>I have this</em> or <em>Partly</em> to add them to your profile.</p>
+  {% elif profile_editing %}
+  <p class="text-muted">Your profile is being edited. <a href="/career/profile">Finish or discard that edit</a> first.</p>
+  {% elif not roles %}
+  <p class="text-muted">Add an employment record to <a href="/career/profile">your profile</a> first: a fact goes under one.</p>
+  {% else %}
+  {% for f in a.facts %}{{ fact_form(g, 'a' ~ loop.index, f.statement, f.metric_value, f.metric_unit, f.role) }}{% endfor %}
+  {% endif %}
+  {% endif %}
+  <p class="text-muted mb-0">Reviewed {{ g.analyzed_at.strftime('%Y-%m-%d %H:%M') if g.analyzed_at else '' }} UTC{% if a.resume_label %} against {{ a.resume_label }}{% else %} without a résumé{% endif %}. Nothing changes in your profile or résumé until you add it yourself.</p>
+</div>
+{% endmacro %}
+{% macro fact_form(g, suffix, statement='', metric_value=none, metric_unit=none, role=none) %}
+{% set id = g.key[:16] ~ '-' ~ suffix %}
+<form method="post" class="mt-2 mb-2" action="/career/gaps/{{ g.key }}/fact">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="row g-2">
+    <div class="col-12">
+      <label class="form-label small mb-0" for="role-{{ id }}">Where you did it</label>
+      <select name="role" id="role-{{ id }}" class="form-select form-select-sm" required>
+        {% for i, label in roles %}<option value="{{ i }}"{% if label == role %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-12">
+      <label class="form-label small mb-0" for="statement-{{ id }}">What you did</label>
+      <textarea name="statement" id="statement-{{ id }}" rows="2" maxlength="1000" required class="form-control form-control-sm" placeholder="One concrete statement, as you'd say it in an interview">{{ statement }}</textarea>
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label small mb-0" for="metric-{{ id }}">Number (optional)</label>
+      <input type="number" step="any" name="metric_value" id="metric-{{ id }}" class="form-control form-control-sm" value="{{ '%g' % metric_value if metric_value is not none else '' }}">
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label small mb-0" for="unit-{{ id }}">Unit</label>
+      <input type="text" name="metric_unit" id="unit-{{ id }}" maxlength="40" class="form-control form-control-sm" placeholder="people, %, USD" value="{{ metric_unit or '' }}">
+    </div>
+  </div>
+  <button type="submit" class="btn btn-primary btn-sm mt-2">Add to profile draft</button>
+</form>
 {% endmacro %}
 {% macro fact_list(facts, title) %}
 <div class="small mt-2"><strong>{{ title }}</strong>
@@ -93,30 +196,7 @@
     {% elif not roles %}
     <p class="small text-muted mt-2 mb-0">Add an employment record to <a href="/career/profile">your profile</a> first: the fact goes under one.</p>
     {% else %}
-    <form method="post" class="mt-2" action="/career/gaps/{{ g.key }}/fact">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <div class="row g-2">
-        <div class="col-12">
-          <label class="form-label small mb-0" for="role-{{ g.key }}">Where you did it</label>
-          <select name="role" id="role-{{ g.key }}" class="form-select form-select-sm" required>
-            {% for i, label in roles %}<option value="{{ i }}">{{ label }}</option>{% endfor %}
-          </select>
-        </div>
-        <div class="col-12">
-          <label class="form-label small mb-0" for="statement-{{ g.key }}">What you did</label>
-          <textarea name="statement" id="statement-{{ g.key }}" rows="2" maxlength="1000" required class="form-control form-control-sm" placeholder="One concrete statement, as you'd say it in an interview"></textarea>
-        </div>
-        <div class="col-6 col-md-3">
-          <label class="form-label small mb-0" for="metric-{{ g.key }}">Number (optional)</label>
-          <input type="number" step="any" name="metric_value" id="metric-{{ g.key }}" class="form-control form-control-sm">
-        </div>
-        <div class="col-6 col-md-3">
-          <label class="form-label small mb-0" for="unit-{{ g.key }}">Unit</label>
-          <input type="text" name="metric_unit" id="unit-{{ g.key }}" maxlength="40" class="form-control form-control-sm" placeholder="people, %, USD">
-        </div>
-      </div>
-      <button type="submit" class="btn btn-primary btn-sm mt-2">Add to profile draft</button>
-    </form>
+    {{ fact_form(g, 'new') }}
     {% endif %}
   </details>
   {% if v.approved and v.stale_jobs %}
@@ -139,7 +219,7 @@
 {% endmacro %}
 {% block body %}
 {% if message %}<div class="alert alert-{{ message[0] }}" role="status">{{ message[1] }}</div>{% endif %}
-<p class="text-muted">What your newest assessments found missing or weak, across {{ report.jobs_assessed }} assessed job{{ 's' if report.jobs_assessed != 1 }} (dismissed jobs left out). Assessments judge your career profile, not your résumé file, so a gap often means experience you have that isn't in your profile yet. Mark each one: <em>I have this</em>, <em>Real gap</em> (goes to your learning list), or <em>Not relevant</em>.</p>
+<p class="text-muted">What your newest assessments found missing or weak, across {{ report.jobs_assessed }} assessed job{{ 's' if report.jobs_assessed != 1 }} (dismissed jobs left out). Assessments judge your career profile, not your résumé file, so a gap often means experience you have that isn't in your profile yet. Mark each one: <em>I have this</em>, <em>Partly</em>, <em>Real gap</em> (goes to your learning list), or <em>Not relevant</em>. When it isn't a simple yes or no, explain your experience under the gap and have the AI review it: it says how well it covers what the postings ask for and what to change on your résumé.</p>
 
 <p class="small"><a href="/career/gaps/resume">Résumé worklist</a> · <a href="/career/gaps/learning">Learning list</a></p>
 
@@ -169,7 +249,7 @@
   <div class="card-header">Open ({{ open_gaps | length }})</div>
   {% if open_gaps %}
   <ul class="list-group list-group-flush">
-    {% for g in open_gaps %}{{ gap_card(g, ['have_it', 'real_gap', 'not_relevant']) }}{% endfor %}
+    {% for g in open_gaps %}{{ gap_card(g, ['have_it', 'partial', 'real_gap', 'not_relevant']) }}{% endfor %}
   </ul>
   {% else %}
   <div class="card-body text-muted">{% if report.jobs_assessed %}No open gaps.{% else %}No assessed jobs yet.{% endif %}</div>
@@ -177,8 +257,9 @@
 </div>
 
 {% for status, title, actions in [
-  ('have_it', 'Experience you have', ['real_gap', 'not_relevant', 'open']),
-  ('real_gap', 'Learning list', ['have_it', 'not_relevant', 'open']),
+  ('have_it', 'Experience you have', ['partial', 'real_gap', 'not_relevant', 'open']),
+  ('partial', 'Partly there', ['have_it', 'real_gap', 'not_relevant', 'open']),
+  ('real_gap', 'Learning list', ['have_it', 'partial', 'not_relevant', 'open']),
   ('not_relevant', 'Not relevant', ['open']),
 ] %}
 {% set groups = report.with_status(status) %}
