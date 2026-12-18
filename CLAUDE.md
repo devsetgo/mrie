@@ -250,7 +250,15 @@ kind.
   against the default résumé's text on every page load (no AI, nothing
   cached); only the owner's "worded differently" override is stored
   (`CareerGapResumeOverrides`, per résumé, so a new default is checked
-  afresh). `/career/gaps/learning` lists `real_gap` themes by job count.
+  afresh). `/career/gaps/learning` lists `real_gap` and `partial` themes
+  by job count. "Your answer, reviewed" (E9e,
+  `functions/career/gap_coaching.py`) stores the owner's free-text answer
+  per theme (encrypted on `CareerGapThemes`) and, on request, makes one
+  `CAREER_GAP_COACH_MODEL` call (spend operation `gap_coaching`, prompt
+  `prompts/gap_coaching_v1.txt`) that sees the theme, its gap texts and
+  posting quotes, the answer, the profile's role labels and the default
+  résumé's text, never a posting's title or employer. Its verdict only
+  suggests a status, and its facts only prefill E9c's form.
   A new career table must be added to `functions/career/export_service.py`
   (`EXPORTED_TABLES`, or `NOT_EXPORTED` with a reason); a test enforces it.
 

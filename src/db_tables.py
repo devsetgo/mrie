@@ -1027,7 +1027,8 @@ class CareerGapThemes(schema_base, async_db.Base):
     A fit gap the user has triaged (E9, docs/career/E9_RESUME_GAPS.md). Gap
     items themselves aren't stored: they are read from the latest
     assessments each time. Only the user's decision is kept: have_it,
-    real_gap, not_relevant (or back to open).
+    partial, real_gap, not_relevant (or back to open), plus the owner's own
+    answer on the theme and the latest AI review of it (E9e).
     """
 
     __tablename__ = "career_gap_themes"
@@ -1039,6 +1040,11 @@ class CareerGapThemes(schema_base, async_db.Base):
     status = Column(String(20), nullable=False, default="open")
     encrypted_note = Column(LargeBinary, nullable=True)
     decided_at = Column(DateTime, nullable=True)
+    # E9e: the owner's answer, and the latest review of it as JSON
+    # (gap_coaching.py). Both private, so encrypted like résumés.
+    encrypted_answer = Column(LargeBinary, nullable=True)
+    encrypted_analysis = Column(LargeBinary, nullable=True)
+    analyzed_at = Column(DateTime, nullable=True)
     key_version = Column(Integer, nullable=False, default=1)
 
 

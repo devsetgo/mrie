@@ -44,6 +44,7 @@ from ..functions.career import (
     application_service,
     email_service,
     export_service,
+    gap_coaching,
     gap_facts,
     gap_resume,
     gap_service,
@@ -2102,7 +2103,7 @@ async def email_action(action: str, career_user: ModuleUser = Depends(require_ca
     raise HTTPException(status_code=404)
 
 
-# --- fit gaps (E9a-E9d, docs/career/E9_RESUME_GAPS.md) ---------------------------
+# --- fit gaps (E9a-E9e, docs/career/E9_RESUME_GAPS.md) ---------------------------
 
 GAPS_URL = "/career/gaps"
 GAP_KEY = re.compile(r"^[0-9a-f]{64}$")
@@ -2130,6 +2131,27 @@ GAP_MESSAGES = {
     "fact_empty": ("warning", "Write what you did."),
     "fact_duplicate": ("info", "That fact is already under this role."),
     "reassess_none": ("info", "No jobs picked, or none could be queued."),
+    "partial": (
+        "info",
+        "Marked as partly there. Add what you have to your profile below; it "
+        "also stays on your learning list.",
+    ),
+    "answer_empty": ("warning", "Write your answer first."),
+    "answer_saved": ("success", "Answer saved."),
+    "answer_analyzed": ("success", "Reviewed. The suggestions are under your answer."),
+    "answer_invalid": (
+        "warning",
+        "The AI's review didn't follow the rules, so it was thrown away. Your "
+        "answer is saved; try again.",
+    ),
+    "answer_api_error": (
+        "warning",
+        "The AI service failed. Your answer is saved; try again later.",
+    ),
+    "answer_timeout": (
+        "warning",
+        "The review timed out (it may still have been billed). Your answer is saved.",
+    ),
     "real_gap": ("info", "Moved to your learning list."),
     "not_relevant": (
         "info",
@@ -2148,6 +2170,7 @@ GAP_MESSAGES = {
 }
 GAP_STATUS_LABELS = {
     "have_it": "I have this",
+    "partial": "Partly",
     "real_gap": "Real gap",
     "not_relevant": "Not relevant",
     "open": "Reopen",
@@ -2176,7 +2199,12 @@ async def gaps_page(
     run = await gap_service.last_run(uid)
     state = await profile_store.get_state(uid)
     assess = await gap_facts.estimate_micros(uid)
+    resume = await gap_resume.default_resume(uid)
+    coach = gap_coaching.estimate_micros(len(resume.extracted_text) if resume else 0)
     message = GAP_MESSAGES.get(msg or "")
+    refused = msg[8:] if msg and msg.startswith("refused_") else ""
+    if refused in {r.value for r in Refusal}:
+        message = ("warning", f"Not reviewed: {REFUSAL_MESSAGES[Refusal(refused)]}")
     if msg and msg.startswith("reassess_") and msg[9:].isdigit():
         count = int(msg[9:])
         message = (
@@ -2196,6 +2224,11 @@ async def gaps_page(
             "loose": len(given.gaps),
             "estimate_usd": None if estimate is None else estimate / 1_000_000,
             "ai_on": settings.career_ai_enabled,
+            "coach_usd": None if coach is None else coach / 1_000_000,
+            "resume_label": resume.version_label if resume else None,
+            "answer_max": gap_coaching.ANSWER_MAX,
+            "verdict_status": gap_coaching.VERDICTS,
+            "answer_hash": gap_coaching.answer_hash,
             "last_run": run,
             "run_labels": GAP_RUN_LABELS,
             "status_labels": GAP_STATUS_LABELS,
@@ -2316,7 +2349,7 @@ async def gaps_learning_page(
     return templates.TemplateResponse(
         request=request,
         name="career/gaps_learning.html",
-        context={"gaps": report.with_status("real_gap")},
+        context={"gaps": report.with_status(*gap_service.TO_LEARN)},
     )
 
 
@@ -2333,6 +2366,28 @@ async def gaps_group(
         return _see_other(f"{GAPS_URL}?msg=group_busy")
     background.add_task(gap_service.run_grouping, career_user, run_id)
     return _see_other(f"{GAPS_URL}?msg=group_started")
+
+
+@router.post("/gaps/{key}/answer", dependencies=CAREER_POST, responses=NOT_FOUND)
+async def gap_answer(
+    request: Request,
+    key: str,
+    career_user: ModuleUser = Depends(require_career),
+):
+    """Saves the owner's own answer on a gap and, if asked, has it reviewed (E9e)."""
+    if not GAP_KEY.fullmatch(key):
+        raise HTTPException(status_code=404)
+    form = await request.form()
+    answer = form.get("answer")
+    outcome = await gap_coaching.submit(
+        career_user,
+        key,
+        answer if isinstance(answer, str) else None,
+        analyze=form.get("do") == "analyze",
+    )
+    if outcome == gap_coaching.Outcome.NOT_FOUND:
+        raise HTTPException(status_code=404)
+    return _see_other(f"{GAPS_URL}?msg={outcome}#gap-{key[:16]}")
 
 
 async def _gap_edit(uid: str, key: str, action: str, form) -> bool:

@@ -50,7 +50,11 @@ from . import spend, work_queue
 from .policy_domain import FIT_DIMENSIONS
 from .qualification_schema import QualificationOutput
 
-STATUSES = ("open", "have_it", "real_gap", "not_relevant")
+# partial (E9e): the owner has some of it. It takes profile facts like
+# have_it, and stays on the learning list like real_gap.
+STATUSES = ("open", "have_it", "partial", "real_gap", "not_relevant")
+HAS_EXPERIENCE = ("have_it", "partial")
+TO_LEARN = ("real_gap", "partial")
 NOTE_MAX = 500
 EVIDENCE_MAX = 3
 EVIDENCE_CHARS = 300
@@ -101,6 +105,9 @@ class GapGroup:
     note: str | None = None
     reopened: bool = False
     theme_id: str | None = None
+    answer: str | None = None  # E9e, the owner's own words
+    analysis: dict | None = None  # E9e, the latest AI review of the answer
+    analyzed_at: datetime | None = None
 
     @property
     def job_count(self) -> int:
@@ -128,8 +135,8 @@ class GapReport:
     jobs_assessed: int
     groups: list[GapGroup]
 
-    def with_status(self, status: str) -> list[GapGroup]:
-        return [g for g in self.groups if g.status == status]
+    def with_status(self, *statuses: str) -> list[GapGroup]:
+        return [g for g in self.groups if g.status in statuses]
 
 
 # --- extraction (pure) ------------------------------------------------------------
@@ -306,6 +313,11 @@ def _apply_theme(group: GapGroup, theme: CareerGapThemes) -> None:
     group.theme_id = theme.pkid
     group.status = theme.status
     group.note = decrypt_text(theme.encrypted_note) if theme.encrypted_note else None
+    if theme.encrypted_answer:
+        group.answer = decrypt_text(theme.encrypted_answer)
+    if theme.encrypted_analysis:
+        group.analysis = json.loads(decrypt_text(theme.encrypted_analysis))
+        group.analyzed_at = theme.analyzed_at
     # A new assessment that still finds a dismissed gap brings it back.
     if theme.status == "not_relevant" and theme.decided_at is not None:
         if any(i.assessed_at > theme.decided_at for i in group.items):
@@ -358,43 +370,40 @@ async def set_status(
     if status not in STATUSES:
         raise ValueError(status)
     note = (note or "").strip()[:NOTE_MAX] or None
-    hash_theme, _ = await _themes(user_id)
-    theme_id = hash_theme.get(key)
-    now = _now()
+    theme_id = await ensure_theme(user_id, key)
+    if theme_id is None:
+        return False
     async with async_db.get_db_session() as session:
-        if theme_id is not None:
-            theme = await session.get(CareerGapThemes, theme_id)
-            if theme is None or theme.user_id != user_id:
-                return False
-            theme.status = status
-            theme.encrypted_note = encrypt_text(note) if note else None
-            theme.decided_at = now
-            await session.commit()
-            return True
-        report = await gap_report(user_id)
-        group = next((g for g in report.groups if g.key == key), None)
-        if group is None:
+        theme = await session.get(CareerGapThemes, theme_id)
+        if theme is None or theme.user_id != user_id:
             return False
-        theme = CareerGapThemes(
-            pkid=str(uuid.uuid4()),
-            user_id=user_id,
-            encrypted_label=encrypt_text(group.label),
-            status=status,
-            encrypted_note=encrypt_text(note) if note else None,
-            decided_at=now,
-        )
-        session.add(theme)
-        await session.flush()
-        session.add(
-            CareerGapThemeTexts(
-                pkid=str(uuid.uuid4()),
-                user_id=user_id,
-                text_hash=key,
-                theme_id=theme.pkid,
-            )
-        )
+        theme.status = status
+        theme.encrypted_note = encrypt_text(note) if note else None
+        theme.decided_at = _now()
         await session.commit()
     return True
+
+
+async def ensure_theme(user_id: str, key: str) -> str | None:
+    """
+    The theme id for the gap whose text hashes to `key`, making an open
+    theme for it when it has none (a decision or an answer needs a row).
+    None when there is no such gap.
+    """
+    hash_theme, _ = await _themes(user_id)
+    if key in hash_theme:
+        return hash_theme[key]
+    report = await gap_report(user_id)
+    group = next((g for g in report.groups if g.key == key), None)
+    if group is None:
+        return None
+    async with async_db.get_db_session() as session:
+        theme = _new_theme(user_id, group.label)
+        session.add(theme)
+        await session.flush()
+        session.add(_map(user_id, key, theme.pkid))
+        await session.commit()
+        return theme.pkid
 
 
 # --- manual grouping ------------------------------------------------------------
@@ -463,12 +472,26 @@ async def merge(user_id: str, key: str, target_key: str) -> bool:
         if source.theme_id is None:
             session.add(_map(user_id, source.key, target_id))
         else:
+            await _carry_answer(session, source.theme_id, target_id)
             for row in await _theme_texts(session, user_id, source.theme_id):
                 row.theme_id = target_id
             await session.flush()
             await _drop_if_empty(session, user_id, source.theme_id)
         await session.commit()
     return True
+
+
+async def _carry_answer(session, source_id: str, target_id: str) -> None:
+    """A merged-away theme's answer moves over unless the target has one."""
+    source = await session.get(CareerGapThemes, source_id)
+    target = await session.get(CareerGapThemes, target_id)
+    if source is None or target is None or not source.encrypted_answer:
+        return
+    if target.encrypted_answer:
+        return
+    target.encrypted_answer = source.encrypted_answer
+    target.encrypted_analysis = source.encrypted_analysis
+    target.analyzed_at = source.analyzed_at
 
 
 async def ungroup(user_id: str, key: str) -> bool:

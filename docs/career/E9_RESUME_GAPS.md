@@ -1,6 +1,6 @@
 # E9 — Gap review and résumé improvement
 
-Status: design, decided 2026-12-14. Not built yet. Slices E9a–E9d below.
+Status: E9a–E9d built (merged to dev 2026-12-15). E9e decided and built 2026-12-18 (section "E9e" below).
 
 ## Why
 
@@ -129,7 +129,7 @@ Later slices add `CareerGapGroupingRuns` (E9b: `prompt_hash`, `model`,
 | **E9b** | `career_gap_grouping` task, `CAREER_GAP_MODEL`, prompt v1, grouping run with spend reserve/settle, manual move/rename/merge | 1 call per run |
 | **E9c** | "I have this" → fact into the profile draft; after approval, re-assess selected jobs with cost shown | qualification (existing), only on request |
 | **E9d** | Résumé check, override, re-check on upload; worklist page; learning list page | none |
-| **E9e** | Investigation only (see below): a chat for working through résumé improvements, possibly drafting new résumé versions | to be decided |
+| **E9e** | Your answer on a gap, reviewed: free-text answer per theme, one review call against the default résumé, `partial` status (see below) | 1 call per review |
 
 Each slice comes with tests in the style of `tests/test_career_*.py`, uses
 synthetic data, and is committed once `make test` passes.
@@ -141,33 +141,32 @@ synthetic data, and is committed once `make test` passes.
 - Whether a dimension-level gap (for example "domain") is useful as a theme,
   or just noise. Watch it in E9a and drop the kind if it is noise.
 
-## E9e — résumé chat (to investigate, 2026-12-14)
+## E9e — your answer, reviewed (decided and built 2026-12-18)
 
-The owner isn't sure yet what this should be. E9e is an investigation that
-ends in a short proposal; nothing gets built before the owner picks an
-option. Questions it should answer:
+Why: not every gap is "I have this" or "I don't". The owner has related or
+partial experience and needs to say so in their own words, then hear how to
+show it on the résumé. The 2026-12-14 investigation questions are answered
+by the owner's decisions:
 
-- **What the chat is for.** Talking through one gap theme ("tell me about
-  the Kubernetes work at <employer>") until it becomes a profile fact; or
-  rewording résumé bullets; or drafting a whole new résumé version for a
-  kind of role.
-- **What the model may see.** Profile facts and résumé text are private:
-  everything else in the career module sends the model only job text plus
-  the profile envelope. The chat needs a clear rule for what goes in
-  (per-conversation consent? only the facts for one role?).
-- **Where its output goes.** Anything the chat produces should land as a
-  draft the owner approves (a profile-draft fact, or a new résumé
-  *version* stored like an upload), never directly in approved data. Résumé
-  content never changes after upload (CLAUDE.md), so a chat-made résumé
-  would be a new version.
-- **Format of a generated résumé.** Text/Markdown to edit, a DOCX built
-  from the facts, or only bullets to paste into the owner's own document.
-- **Cost.** A chat is many calls. It needs its own task row and model
-  setting, a per-conversation cap, and it goes through `spend.py` like
-  every career call.
-- **Storage.** Whether conversations are kept (encrypted, like résumés), or
-  only their approved outputs.
+| Question | Decision |
+|---|---|
+| What it is for | One gap theme at a time: the owner writes what they have done, the AI reviews it. No chat, no new résumé versions |
+| Interaction | One call per click. The owner revises the answer (for example, answering the review's questions) and asks again |
+| What the model may see | The theme label, the gap texts with up to two posting quotes each, the answer, the profile's role labels, and the **default résumé's text**. Never a job title, a posting's employer, the note or assessment results |
+| Where its output goes | Shown under the answer. Suggested status is one click (the owner's); suggested facts prefill E9c's form, so they still go through the profile draft. Résumé changes are text for the owner to apply in their own document |
+| Status | New `partial` status: takes profile facts like `have_it`, stays on the learning list like `real_gap` |
+| Storage | The answer and the latest review only, encrypted on `CareerGapThemes` (`encrypted_answer`, `encrypted_analysis`, `analyzed_at`). A merge carries the answer to a target theme that has none |
+| Cost | Task `career_gap_coaching`, `CAREER_GAP_COACH_MODEL` (no fallback), spend operation `gap_coaching`; the page shows the most one review can cost |
 
-The likely smallest useful version is a chat scoped to one gap theme, whose
-only output is a proposed fact for E9c. Confirm this after E9a–E9d are in
-use.
+The review (`functions/career/gap_coaching.py`, prompt
+`prompts/gap_coaching_v1.txt`, its hash stored with each review) is JSON:
+a verdict (`covers` / `partly` / `not_covered`, suggesting `have_it` /
+`partial` / `real_gap`), a short summary, what is still missing, questions,
+up to five résumé edits (a line to reword or a new line, with its role) and
+up to three profile facts. An answer that breaks any rule is rejected, not
+repaired; a failed, refused or rejected review keeps the answer and the
+previous review.
+
+Possible later: drafting a whole résumé version from approved facts (a new
+upload-like version, never an edit) if the per-gap edits prove too
+piecemeal.

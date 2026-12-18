@@ -117,7 +117,7 @@ class Worklist:
         return list(by_role.items())
 
 
-async def _default_resume(user_id: str):
+async def default_resume(user_id: str):
     summary = next(
         (r for r in await resume_service.list_resumes(user_id) if r.is_default), None
     )
@@ -148,7 +148,7 @@ def _gap_facts(profile) -> list[tuple[str, str, object]]:
 
 
 async def worklist(user_id: str, report: GapReport) -> Worklist:
-    resume = await _default_resume(user_id)
+    resume = await default_resume(user_id)
     active = await profile_store.active_version(user_id)
     if resume is None:
         return Worklist(resume_label=None)
@@ -185,7 +185,7 @@ async def set_override(user_id: str, fact_id: str, on: bool) -> bool:
     False when there is no default résumé or no such fact in the approved
     profile, so the route can 404.
     """
-    resume = await _default_resume(user_id)
+    resume = await default_resume(user_id)
     active = await profile_store.active_version(user_id)
     if resume is None or active is None:
         return False
