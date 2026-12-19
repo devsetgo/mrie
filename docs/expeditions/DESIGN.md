@@ -1,6 +1,6 @@
 # Expeditions module — design
 
-**Status:** draft, revised 2026-12-08. No code yet. Decisions below are the owner's unless marked
+**Status:** draft, revised 2026-12-19 (open questions answered). No code yet. Decisions below are the owner's unless marked
 *proposed*.
 
 ## 1. Purpose
@@ -22,6 +22,8 @@ map; all of them together make a lifetime "where I've been" map (45 states, 6 co
 | D6 | **Past trips are loaded in blocks**: one trip at a time, its locations imported together ("here's what I did"), during or after the trip. |
 | D7 | **Leaflet + OpenStreetMap**, not Google Maps. Location data is served as GeoJSON from our own endpoint. |
 | D8 | **Gear and planning move onto the site**, replacing the ChatGPT master document over time. |
+| D9 | **Places come first** (owner, 2026-12-19). "Places I've been" doesn't need trips: the lifetime map, stand-alone pins and the imports ship as slice X0, before Trips. Trips later attach to the same locations table. |
+| D10 | **Dates are as precise as memory allows.** A visit is a full date, a month, a year, or just "history" (been there, no idea when), and the page shows it that way. |
 
 ## 3. Concepts
 
@@ -38,16 +40,19 @@ Gear item ──< Gear change ──> Trip (the trip that caused it)
 Trip ──< Loadout ──> Gear item (what was carried)
 ```
 
-- **Trip**: `slug`, `title`, `size` (`big` | `small`), `category` (*proposed*: `expedition`,
-  `camping`, `family`, `work`, `other`), `status` (`planning` | `active` | `done` |
+- **Trip**: `slug`, `title`, `size` (`big` | `small`), `category` (a row in an
+  editable **Trip category** table managed in admin, seeded with `expedition`, `camping`,
+  `family`, `work`, `other`), `status` (`planning` | `active` | `done` |
   `cancelled`), start/end dates (a past trip may only know the year), summary (markdown),
   cover photo, `prepares_for_id`, `visibility`.
 - **Entry**: trip, date, optional day number, title, body (markdown, rendered with
   `render_markdown`), `visibility`, `publish_after`. Usually one per day; more are allowed (a
   ferry crossing, a breakdown). Its own table, not a row in Notes (see section 4).
 - **Location**: lat/lng, name, type (`camp` | `fuel` | `sight` | `ferry` | `hotel` | `city` |
-  `work_site` | `home` | `other`), country, state/province (looked up from lat/lng), visited
-  dates (a year is enough), note, `trip_id` (optional), `planned` vs `actual`,
+  `work_site` | `home` | `other`), country, state/province (looked up from lat/lng), first
+  visit as `visited_on` + `date_precision` (`day` | `month` | `year` | `history`; D10), note,
+  `source` (`manual` | `csv` | `google_review` | `google_saved` | `google_photo` |
+  `google_timeline` | `contacts` | `photos`), `trip_id` (optional), `planned` vs `actual`,
   `visibility`, `publish_after`.
 - **Track**: a GPX upload stored whole in the DB, plus a simplified GeoJSON line for display;
   `visibility`.
@@ -56,7 +61,8 @@ Trip ──< Loadout ──> Gear item (what was carried)
     taken-at, lat/lng read from EXIF and then **stripped** from the stored copy.
   - `youtube`: URL + title/thumbnail from oEmbed (reuse `link_analysis` / `youtube_helper`).
   - `social`: Instagram/Facebook URL shown as a link card with our own thumbnail, never their
-    embed script.
+    embed script. The thumbnail is uploaded by the owner (a photo already on hand), not
+    captured: production has no Selenium, and Meta pages show scrapers a login wall.
   - Attached to a trip, an entry or a location; each has `visibility`.
 - **Gear item**: name, category, current status (`owned` | `ordered` | `selected` | `open` |
   `removed`, the master document's status key), price paid (always private), notes.
@@ -142,8 +148,11 @@ Trip entries are their own table rather than Notes with a `trip_id`:
   prices and raw GPX tracks default to private; everything else defaults to public on a public
   trip and private on a private one. Defaults only pre-fill the flag; every item can be changed.
 - `publish_after` on entries, locations and tracks: nothing about a location is public until
-  then (*proposed* default: 48 hours after leaving it). Nobody sees where the camp is tonight,
-  or that the house is empty.
+  then. **Default: the trip ends** (its status becomes `done`), for big and small trips alike;
+  the owner can set an earlier time on any item. Nobody sees where the camp is tonight, or that
+  the house is empty. Past trips loaded in blocks are already `done`, so their items follow
+  their visibility flags at once, and so do stand-alone locations with no trip. The home zone
+  applies to all of them.
 - **Home zone** (*proposed*): a private setting (centre + radius). Public points and track
   segments inside it are dropped from public maps even if flagged public, as a second safety
   net behind the flags.
@@ -218,14 +227,19 @@ Public pages extend `base.html` and admin pages `base_app.html`, as About does. 
 
 Past trips are added one at a time: create the trip, then import its locations together.
 
-- **CSV**: `name, lat, lng, type, date_or_year, note, visibility`. One file per trip.
+- **CSV**: `name, lat, lng, type, visited_on, date_precision, note, visibility, source`. A file
+  can belong to one trip or be stand-alone places (no trip). Every import goes through the
+  review screen (7.4).
 - **GPX**: waypoints become locations; tracks become the trip's line (from onX exports and the
   GoPro).
 - **Photo locations (bulk, no upload)**: see 7.1. Thousands of photos become a CSV of a
   few dozen locations; no image leaves the computer.
 - **Photos (small set)**: the photos actually shown on a trip page are uploaded (X3), and their
   EXIF GPS places them.
-- **Click on the map**: for the odd place with no file, and for old film-era trips with no GPS.
+- **Add a pin as you remember it**: click on the map or search a place name (the server's own
+  city list, 7.3), then give the date at whatever precision you have (D10). For the odd place
+  with no file, and for old film-era trips with no GPS.
+- **Google Maps and the old contact database**: see 7.2 and 7.3.
 
 ### 7.1 Photo location extractor
 
@@ -257,6 +271,53 @@ app registration and OAuth for something a synced folder already gives.
 - Places with no trip (a city lived in, a one-off visit) are allowed; they still show on the
   lifetime map.
 
+### 7.2 Google Maps import
+
+Google data comes in through a local converter, the same idea as 7.1: a command-line script on
+the owner's PC reads the export and writes the standard CSV, so raw location history never
+reaches the server. What each part of the export gives (checked against the owner's Takeout,
+2026-12-19):
+
+| Source | What it holds | Becomes |
+|---|---|---|
+| `Maps (your places)/Reviews.json` | GeoJSON, ~130 reviewed places with coordinates and a review date | Places, `date_precision=day`, `source=google_review`. Review text isn't imported. |
+| `Maps (your places)/Saved Places.json` | GeoJSON, starred places with coordinates and the date starred | Candidates only: a starred place may be somewhere you meant to go, so the review screen starts them unticked. |
+| `Maps/My labeled places/Labeled places.json` | Home, Work and other labels, with coordinates | **Never pins.** Offered as the home zone centre(s) (section 5). |
+| `Maps/Photos and videos/*.json` | Photo sidecars with `geoDataExif` and `photoTakenTime` | Places, grouped as in 7.1, `source=google_photo`. |
+| `Timeline.json`, exported **from the phone** | Dated visits (`semanticSegments`) | Places, grouped as in 7.1, `source=google_timeline`. |
+| Everything else (commute, vehicle, Q&A, traffic reports) | Not location history | Ignored. |
+
+Google moved Timeline onto the phone in 2024-25: Takeout's `Timeline/` folder now holds only
+`Settings.json` and an encrypted backup note. The dated history comes from Google Maps on the
+phone: Settings → Location & privacy → Export Timeline data.
+
+### 7.3 Legacy contact database
+
+An old Outlook contacts export (~2,300 rows, 92 columns) is the record of field-engineer work
+travel: most rows have a business city, state, postal code and sometimes country, but no
+coordinates and no dates.
+
+- The **local converter** reads it; the file never goes to the server. It keeps only
+  `Business City/State/Postal Code/Country/Region` (and, if asked, `Company` as a private note)
+  and drops names, phones, emails, notes and everything else on read.
+- Rows are grouped **by city**: one `city` pin per city, at the city's centre, with
+  `date_precision=history` and `source=contacts`. A count of contacts is kept privately, as a
+  hint of how often you were there.
+- Coordinates come from an **offline gazetteer** shipped with the converter: postal code first
+  (US Census ZCTA centroids, public domain; GeoNames postal codes, CC BY, for other countries),
+  then city + state (GeoNames cities). No outside geocoding service.
+- Rows that don't resolve (bad values, typos, blank city) are listed for the review screen as
+  unmatched, with what was read, so they can be fixed or skipped. Never silently dropped.
+
+The same city list backs place search in admin (7, "Add a pin").
+
+### 7.4 Import review
+
+Nothing from a file is saved until the owner confirms it. The import page shows every row:
+keep or skip, edit the name/type/date/visibility, and **merge near-duplicates** (*proposed*:
+within ~500 m, or the same city for `city` pins). A merge keeps the earliest visit with its
+precision. Points inside the home zone are dropped before the table is shown.
+
 ## 8. Map
 
 - Vendor Leaflet under `static/vendor/leaflet-<version>/` (README + `SHA256SUMS`). Tiles are
@@ -285,27 +346,43 @@ app registration and OAuth for something a synced folder already gives.
 
 ## 10. Slices (*proposed*)
 
+0. **X0 Places** (D9, first): locations table (trip optional, `date_precision`, `source`),
+   Leaflet vendored, admin add/edit pin (map click, place search), home zone, public lifetime
+   `/map` + `/map.geojson` with state/country shading and the 45-states / 6-countries counts,
+   CSV import with the review screen (7.4), and the local converter for Google (7.2), the
+   contact database (7.3) and photos (7.1).
 1. **X1 Trips + entries**: tables, visibility, public `/trips` and trip page, admin editing,
    YouTube links, AI review and the publish gate (5.1), "never publish" list. Enough to post the
    build and the Colt Creek shakedown.
-2. **X2 Locations + maps**: Leaflet vendored, locations, per-trip map and lifetime `/map`,
-   GeoJSON endpoints with `publish_after` and home-zone filters, CSV/GPX block import,
-   state/country shading, and the local photo location extractor (7.1). Past trips (France,
-   Ireland, work travel) can be loaded from here on.
+2. **X2 Trip maps**: per-trip map and `map.geojson` with the `publish_after` filter, GPX
+   tracks and waypoints, attaching existing places to a trip (select on the admin map), and
+   import straight into a trip. Past trips (France, Ireland, work travel) get pages from here on.
 3. **X3 Photos**: Pillow, upload, EXIF read+strip, photos on entries and locations, OneDrive
    album links.
 4. **X4 Gear**: gear items, change history with reasons, loadouts, public `/gear`, product
-   links with retailer tag rules and disclosure (3.1); one-time entry of the current master
-   document.
+   links with retailer tag rules and disclosure (3.1); one-time import of the current master
+   document, prices paid included (always private).
 5. **X5 Planning**: plan items and the open-decision register per trip.
 6. **X6 On the road**: mobile-friendly quick entry, "copy to trip" from Notes, low-bandwidth
    uploads.
 7. **X7 After a trip**: planned-versus-actual map, stats, gear verdicts.
 
-## 11. Open questions
+## 11. Answered questions (owner, 2026-12-19)
 
-- URL prefix: `/trips` (used above), `/expeditions`, or a "Northern Roads" brand path?
-- `publish_after` default delay, and whether small trips close to home use it.
-- Trip categories: are the proposed five right?
-- Social link cards: capture thumbnails with the existing Selenium preview path, or upload one?
-- Should the gear ledger import the master document's prices, or start fresh?
+- **URL prefix**: `/trips`. It covers every size of outing (D1); Northern Roads can be a
+  category or landing page under it.
+- **`publish_after` default**: until the trip ends, for every trip size (section 5). Past
+  trips and stand-alone locations follow their flags straight away.
+- **Trip categories**: an editable table in admin, seeded with the five proposed
+  (`expedition`, `camping`, `family`, `work`, `other`). Part of X1.
+- **Social link thumbnails**: uploaded by the owner, no Selenium capture.
+- **Gear ledger**: import the master document once, prices included (private). Part of X4.
+- **Places first** (D9, D10): "places I've been" ships as X0 before Trips, with date
+  precision down to "history", Google and contact-database imports through a local
+  converter, and a review screen before anything is saved (7.2-7.4).
+
+### Still open
+
+- A state or country visited but with no place to pin: tick the region as visited without a
+  pin, or always drop a rough pin? (The contact database gives city pins, which may cover most
+  of these.)
