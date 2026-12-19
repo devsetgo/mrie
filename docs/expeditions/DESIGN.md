@@ -1,6 +1,6 @@
 # Expeditions module — design
 
-**Status:** draft, revised 2026-12-08. No code yet. Decisions below are the owner's unless marked
+**Status:** draft, revised 2026-12-19 (open questions answered). No code yet. Decisions below are the owner's unless marked
 *proposed*.
 
 ## 1. Purpose
@@ -38,8 +38,9 @@ Gear item ──< Gear change ──> Trip (the trip that caused it)
 Trip ──< Loadout ──> Gear item (what was carried)
 ```
 
-- **Trip**: `slug`, `title`, `size` (`big` | `small`), `category` (*proposed*: `expedition`,
-  `camping`, `family`, `work`, `other`), `status` (`planning` | `active` | `done` |
+- **Trip**: `slug`, `title`, `size` (`big` | `small`), `category` (a row in an
+  editable **Trip category** table managed in admin, seeded with `expedition`, `camping`,
+  `family`, `work`, `other`), `status` (`planning` | `active` | `done` |
   `cancelled`), start/end dates (a past trip may only know the year), summary (markdown),
   cover photo, `prepares_for_id`, `visibility`.
 - **Entry**: trip, date, optional day number, title, body (markdown, rendered with
@@ -56,7 +57,8 @@ Trip ──< Loadout ──> Gear item (what was carried)
     taken-at, lat/lng read from EXIF and then **stripped** from the stored copy.
   - `youtube`: URL + title/thumbnail from oEmbed (reuse `link_analysis` / `youtube_helper`).
   - `social`: Instagram/Facebook URL shown as a link card with our own thumbnail, never their
-    embed script.
+    embed script. The thumbnail is uploaded by the owner (a photo already on hand), not
+    captured: production has no Selenium, and Meta pages show scrapers a login wall.
   - Attached to a trip, an entry or a location; each has `visibility`.
 - **Gear item**: name, category, current status (`owned` | `ordered` | `selected` | `open` |
   `removed`, the master document's status key), price paid (always private), notes.
@@ -142,8 +144,11 @@ Trip entries are their own table rather than Notes with a `trip_id`:
   prices and raw GPX tracks default to private; everything else defaults to public on a public
   trip and private on a private one. Defaults only pre-fill the flag; every item can be changed.
 - `publish_after` on entries, locations and tracks: nothing about a location is public until
-  then (*proposed* default: 48 hours after leaving it). Nobody sees where the camp is tonight,
-  or that the house is empty.
+  then. **Default: the trip ends** (its status becomes `done`), for big and small trips alike;
+  the owner can set an earlier time on any item. Nobody sees where the camp is tonight, or that
+  the house is empty. Past trips loaded in blocks are already `done`, so their items follow
+  their visibility flags at once, and so do stand-alone locations with no trip. The home zone
+  applies to all of them.
 - **Home zone** (*proposed*): a private setting (centre + radius). Public points and track
   segments inside it are dropped from public maps even if flagged public, as a second safety
   net behind the flags.
@@ -295,17 +300,20 @@ app registration and OAuth for something a synced folder already gives.
 3. **X3 Photos**: Pillow, upload, EXIF read+strip, photos on entries and locations, OneDrive
    album links.
 4. **X4 Gear**: gear items, change history with reasons, loadouts, public `/gear`, product
-   links with retailer tag rules and disclosure (3.1); one-time entry of the current master
-   document.
+   links with retailer tag rules and disclosure (3.1); one-time import of the current master
+   document, prices paid included (always private).
 5. **X5 Planning**: plan items and the open-decision register per trip.
 6. **X6 On the road**: mobile-friendly quick entry, "copy to trip" from Notes, low-bandwidth
    uploads.
 7. **X7 After a trip**: planned-versus-actual map, stats, gear verdicts.
 
-## 11. Open questions
+## 11. Answered questions (owner, 2026-12-19)
 
-- URL prefix: `/trips` (used above), `/expeditions`, or a "Northern Roads" brand path?
-- `publish_after` default delay, and whether small trips close to home use it.
-- Trip categories: are the proposed five right?
-- Social link cards: capture thumbnails with the existing Selenium preview path, or upload one?
-- Should the gear ledger import the master document's prices, or start fresh?
+- **URL prefix**: `/trips`. It covers every size of outing (D1); Northern Roads can be a
+  category or landing page under it.
+- **`publish_after` default**: until the trip ends, for every trip size (section 5). Past
+  trips and stand-alone locations follow their flags straight away.
+- **Trip categories**: an editable table in admin, seeded with the five proposed
+  (`expedition`, `camping`, `family`, `work`, `other`). Part of X1.
+- **Social link thumbnails**: uploaded by the owner, no Selenium capture.
+- **Gear ledger**: import the master document once, prices included (private). Part of X4.
