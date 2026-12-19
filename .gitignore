@@ -199,3 +199,6 @@ career_module/
 
 # Per-contributor Claude Code project key, written by devcontainer initializeCommand
 .devcontainer/.claude.env
+
+# Owner-supplied sample exports (Google Takeout, contacts): personal data, never committed
+example_data/
